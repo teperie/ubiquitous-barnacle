@@ -1,0 +1,41 @@
+# Strategy Configurations
+
+strategies:
+  volatility_breakout:
+    name: "Volatility Breakout"
+    enabled: true
+    params:
+      k: 0.5  # Volatility multiplier
+      target_ticker: KRW-BTC
+
+  ma_crossover:
+    name: "Moving Average Crossover"
+    enabled: false
+    params:
+      fast_period: 20
+      slow_period: 50
+      target_ticker: KRW-ETH
+
+  rsi_strategy:
+    name: "RSI Strategy"
+    enabled: false
+    params:
+      period: 14
+      oversold: 30
+      overbought: 70
+      target_ticker: KRW-BTC
+
+  bollinger_bands:
+    name: "Bollinger Bands"
+    enabled: false
+    params:
+      period: 20
+      std_dev: 2
+      target_ticker: KRW-BTC
+
+  custom_template:
+    name: "Custom Template"
+    enabled: false
+    params:
+      target_ticker: KRW-BTC
+      # Add your custom parameters here

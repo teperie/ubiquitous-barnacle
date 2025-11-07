@@ -1,0 +1,64 @@
+# Upbit Trading Bot Configuration
+
+server:
+  host: 0.0.0.0
+  port: 8000
+  reload: true
+  workers: 1
+
+trading:
+  mode: simulation  # simulation or real
+  max_trade_amount: 50000  # KRW
+  stop_loss_percent: 5.0
+  take_profit_percent: 10.0
+  trading_fee: 0.0005  # 0.05%
+  min_order_amount: 5000  # Minimum KRW per order
+
+risk_management:
+  max_portfolio_risk: 20.0  # Maximum portfolio risk percentage
+  max_position_size: 30.0  # Maximum single position size percentage
+  max_daily_loss: 10.0  # Maximum daily loss percentage
+
+strategies:
+  enabled: []  # List of enabled strategy names
+  check_interval: 60  # seconds
+
+markets:
+  default_quote: KRW
+  watch_list:
+    - KRW-BTC
+    - KRW-ETH
+    - KRW-XRP
+  blacklist: []
+
+database:
+  url: sqlite:///./data/trading.db
+  echo: false
+  pool_size: 5
+  max_overflow: 10
+
+logging:
+  level: INFO
+  format: "{time:YYYY-MM-DD HH:mm:ss} | {level} | {name}:{function}:{line} | {message}"
+  rotation: "100 MB"
+  retention: "30 days"
+  log_to_file: true
+  log_file: ./data/logs/trading.log
+
+notifications:
+  enabled: true
+  channels:
+    - websocket
+  events:
+    - order_filled
+    - order_cancelled
+    - strategy_signal
+    - error
+    - stop_loss_triggered
+    - take_profit_triggered
+
+backtesting:
+  default_start_date: 2024-01-01
+  default_end_date: 2024-12-31
+  initial_balance: 1000000  # KRW
+  commission: 0.0005

@@ -1,0 +1,156 @@
+"""Database models"""
+from datetime import datetime
+from typing import Optional
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, Enum as SQLEnum
+from sqlalchemy.ext.declarative import declarative_base
+import enum
+
+Base = declarative_base()
+
+
+class OrderSide(str, enum.Enum):
+    """Order side enumeration"""
+    BUY = "buy"
+    SELL = "sell"
+
+
+class OrderType(str, enum.Enum):
+    """Order type enumeration"""
+    MARKET = "market"
+    LIMIT = "limit"
+
+
+class OrderStatus(str, enum.Enum):
+    """Order status enumeration"""
+    PENDING = "pending"
+    FILLED = "filled"
+    CANCELLED = "cancelled"
+    FAILED = "failed"
+
+
+class TradingMode(str, enum.Enum):
+    """Trading mode enumeration"""
+    SIMULATION = "simulation"
+    REAL = "real"
+
+
+class Trade(Base):
+    """Trade model"""
+    __tablename__ = "trades"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    uuid = Column(String(100), unique=True, index=True, nullable=True)  # Upbit order UUID
+    ticker = Column(String(20), nullable=False, index=True)
+    side = Column(SQLEnum(OrderSide), nullable=False)
+    order_type = Column(SQLEnum(OrderType), nullable=False)
+    status = Column(SQLEnum(OrderStatus), nullable=False, default=OrderStatus.PENDING)
+    price = Column(Float, nullable=False)  # Order price or execution price
+    volume = Column(Float, nullable=False)  # Amount of cryptocurrency
+    total_amount = Column(Float, nullable=False)  # Total in KRW
+    fee = Column(Float, default=0.0)
+    strategy_name = Column(String(100), nullable=True)
+    trading_mode = Column(SQLEnum(TradingMode), nullable=False)
+    profit_loss = Column(Float, nullable=True)  # Realized profit/loss
+    profit_loss_percent = Column(Float, nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    executed_at = Column(DateTime, nullable=True)
+
+    def __repr__(self):
+        return f"<Trade {self.ticker} {self.side} {self.volume} @ {self.price}>"
+
+
+class StrategyLog(Base):
+    """Strategy execution log"""
+    __tablename__ = "strategy_logs"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    strategy_name = Column(String(100), nullable=False, index=True)
+    ticker = Column(String(20), nullable=False)
+    signal = Column(String(20), nullable=False)  # buy, sell, hold
+    price = Column(Float, nullable=False)
+    indicators = Column(Text, nullable=True)  # JSON string of indicator values
+    message = Column(Text, nullable=True)
+    executed = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f"<StrategyLog {self.strategy_name} {self.signal} for {self.ticker}>"
+
+
+class PortfolioSnapshot(Base):
+    """Portfolio snapshot at a point in time"""
+    __tablename__ = "portfolio_snapshots"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    total_krw = Column(Float, nullable=False)
+    total_crypto_value = Column(Float, nullable=False)
+    total_value = Column(Float, nullable=False)
+    holdings = Column(Text, nullable=True)  # JSON string of current holdings
+    profit_loss = Column(Float, nullable=True)
+    profit_loss_percent = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    def __repr__(self):
+        return f"<PortfolioSnapshot {self.total_value} KRW at {self.created_at}>"
+
+
+class BacktestResult(Base):
+    """Backtest result"""
+    __tablename__ = "backtest_results"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    strategy_name = Column(String(100), nullable=False, index=True)
+    ticker = Column(String(20), nullable=False)
+    start_date = Column(DateTime, nullable=False)
+    end_date = Column(DateTime, nullable=False)
+    initial_balance = Column(Float, nullable=False)
+    final_balance = Column(Float, nullable=False)
+    total_return = Column(Float, nullable=False)
+    total_return_percent = Column(Float, nullable=False)
+    total_trades = Column(Integer, nullable=False)
+    winning_trades = Column(Integer, nullable=False)
+    losing_trades = Column(Integer, nullable=False)
+    win_rate = Column(Float, nullable=False)
+    max_drawdown = Column(Float, nullable=False)
+    sharpe_ratio = Column(Float, nullable=True)
+    parameters = Column(Text, nullable=True)  # JSON string of strategy parameters
+    trade_history = Column(Text, nullable=True)  # JSON string of all trades
+    equity_curve = Column(Text, nullable=True)  # JSON string of equity over time
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f"<BacktestResult {self.strategy_name} {self.total_return_percent:.2f}%>"
+
+
+class Notification(Base):
+    """Notification/Alert model"""
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    event_type = Column(String(50), nullable=False, index=True)
+    title = Column(String(200), nullable=False)
+    message = Column(Text, nullable=False)
+    severity = Column(String(20), default="info")  # info, warning, error, success
+    ticker = Column(String(20), nullable=True)
+    read = Column(Boolean, default=False)
+    data = Column(Text, nullable=True)  # Additional JSON data
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    def __repr__(self):
+        return f"<Notification {self.event_type}: {self.title}>"
+
+
+class SystemConfig(Base):
+    """System configuration key-value store"""
+    __tablename__ = "system_config"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    key = Column(String(100), unique=True, nullable=False, index=True)
+    value = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<SystemConfig {self.key}={self.value}>"
