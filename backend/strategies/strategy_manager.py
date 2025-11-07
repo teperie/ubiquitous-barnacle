@@ -9,6 +9,11 @@ from backend.strategies.ma_crossover import MACrossoverStrategy
 from backend.strategies.rsi_strategy import RSIStrategy
 from backend.strategies.bollinger_bands import BollingerBandsStrategy
 from backend.strategies.custom_template import CustomTemplateStrategy
+from backend.strategies.real_strategies import (
+    ScalpingStrategy,
+    TrendFollowingStrategy,
+    BreakoutStrategy
+)
 from backend.api.upbit_client import get_upbit_client
 from backend.utils.logger import get_logger
 from backend.utils.config import config_manager
@@ -30,11 +35,16 @@ class StrategyManager:
     def _register_builtin_strategies(self):
         """Register built-in strategy classes"""
         self.strategy_classes = {
+            # 기본 전략
             "volatility_breakout": VolatilityBreakoutStrategy,
             "ma_crossover": MACrossoverStrategy,
             "rsi_strategy": RSIStrategy,
             "bollinger_bands": BollingerBandsStrategy,
-            "custom_template": CustomTemplateStrategy
+            "custom_template": CustomTemplateStrategy,
+            # 실전 전략
+            "scalping": ScalpingStrategy,
+            "trend_following": TrendFollowingStrategy,
+            "breakout": BreakoutStrategy
         }
         logger.info(f"Registered {len(self.strategy_classes)} built-in strategies")
 
