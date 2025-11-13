@@ -7,7 +7,7 @@ server:
   workers: 1
 
 trading:
-  mode: simulation  # simulation or real
+  mode: real  # simulation or real
   max_trade_amount: 50000  # KRW
   stop_loss_percent: 5.0
   take_profit_percent: 10.0

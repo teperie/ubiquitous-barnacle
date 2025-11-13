@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.utils.logger import get_logger
 from backend.utils.config import get_settings
 from backend.database.database import get_database
+from src.config.di_container import setup_di_container
 
 logger = get_logger(__name__)
 
@@ -30,8 +31,22 @@ def create_app() -> FastAPI:
     db = get_database()
     logger.info("Database initialized")
 
+    # Initialize DI Container
+    try:
+        setup_di_container(
+            db_session=db,
+            trade_repository=None,  # Will be implemented in infrastructure layer
+            position_repository=None,  # Will be implemented in infrastructure layer
+            market_provider=None,  # Will be implemented in infrastructure layer
+            notification_service=None  # Will be implemented in infrastructure layer
+        )
+        logger.info("DI Container initialized")
+    except Exception as e:
+        logger.warning(f"DI Container initialization warning: {e}")
+
     # Import and include routers
     from backend.web.routes import market, trading, strategies, portfolio, backtest, notifications
+    from src.interfaces.http.controllers import auto_trading_controller
 
     app.include_router(market.router, prefix="/api/market", tags=["market"])
     app.include_router(trading.router, prefix="/api/trading", tags=["trading"])
@@ -39,6 +54,7 @@ def create_app() -> FastAPI:
     app.include_router(portfolio.router, prefix="/api/portfolio", tags=["portfolio"])
     app.include_router(backtest.router, prefix="/api/backtest", tags=["backtest"])
     app.include_router(notifications.router, prefix="/api/notifications", tags=["notifications"])
+    app.include_router(auto_trading_controller.router, prefix="/api/auto-trading", tags=["auto-trading"])
 
     @app.get("/")
     async def root():

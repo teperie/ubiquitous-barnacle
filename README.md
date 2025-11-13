@@ -81,13 +81,11 @@ ubiquitous-barnacle/          # 모노레포 루트
 │       │   └── README.md
 │       └── package.json       # 패키지 설정
 ├── docs/                      # 추가 문서
+│   └── AUTO_TRADING_QUICK_START.md, AUTO_TRADING_API_REFERENCE.md, etc.
 ├── package.json               # 모노레포 루트 config
 ├── README.md                  # 이 파일
 ├── LICENSE                    # MIT 라이선스
-├── CHANGELOG.md               # 버전 히스토리
-├── QUICK_START.md             # 빠른 시작 가이드
-├── STRATEGY_GUIDE.md          # 전략 상세 가이드
-└── AUTO_TRADING_GUIDE.md      # 자동 매매 가이드
+└── CHANGELOG.md               # 버전 히스토리
 ```
 
 ### 모노레포 구조의 장점
@@ -161,7 +159,7 @@ python -m http.server 8080
 FastAPI 자동 생성 문서:
 - Swagger UI: `http://localhost:8000/docs`
 - ReDoc: `http://localhost:8000/redoc`
-- 완전한 API 참고: [API_REFERENCE.md](packages/server/API_REFERENCE.md)
+- 완전한 API 참고: [docs/](docs/) 폴더의 문서 참조
 
 ## 전략 커스터마이징
 
