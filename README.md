@@ -1,4 +1,8 @@
-# Upbit Trading Bot
+# Upbit Trading Bot - Monorepo
+
+🤖 **Automated cryptocurrency trading bot for Upbit exchange** with FastAPI backend, web dashboard, and multiple trading strategies.
+
+**Version**: 1.0.1 | **License**: MIT | **Type**: Monorepo
 
 업비트 자동 거래 프로그램입니다. Python FastAPI 기반으로 제작되었으며, 다양한 거래 전략을 쉽게 커스터마이징할 수 있습니다.
 
@@ -50,24 +54,47 @@
 - **Logging**: Loguru
 - **Technical Analysis**: pandas, numpy
 
-## 프로젝트 구조
+## 프로젝트 구조 (모노레포)
 
 ```
-ubiquitous-barnacle/
-├── backend/
-│   ├── api/              # Upbit API 클라이언트
-│   ├── database/         # 데이터베이스 모델 및 리포지토리
-│   ├── strategies/       # 거래 전략들
-│   ├── trading/          # 거래 실행 엔진
-│   ├── utils/            # 유틸리티 함수
-│   └── web/              # FastAPI 웹 서버
-├── config/               # 설정 파일
-├── data/                 # 데이터 저장소 (자동 생성)
-├── frontend/             # 웹 UI
-├── main.py               # 메인 실행 파일
-├── requirements.txt      # 의존성
-└── README.md
+ubiquitous-barnacle/          # 모노레포 루트
+├── packages/
+│   ├── server/                # FastAPI 백엔드 패키지
+│   │   ├── backend/
+│   │   │   ├── api/           # Upbit API 클라이언트
+│   │   │   ├── database/      # 데이터베이스 모델 & 리포지토리
+│   │   │   ├── strategies/    # 거래 전략들
+│   │   │   ├── trading/       # 거래 실행 엔진
+│   │   │   ├── utils/         # 유틸리티 함수
+│   │   │   └── web/           # FastAPI 웹 서버
+│   │   ├── config/            # YAML 설정 파일
+│   │   ├── main.py            # 서버 진입점
+│   │   ├── requirements.txt    # Python 의존성
+│   │   ├── API_REFERENCE.md   # 완전한 API 문서
+│   │   ├── .claude/           # Claude Code 설정
+│   │   └── package.json       # 패키지 설정
+│   └── web/                   # 웹 프론트엔드 패키지
+│       ├── frontend/
+│       │   ├── index.html     # 간단한 대시보드
+│       │   ├── dashboard.html # 고급 대시보드
+│       │   ├── app.js        # JavaScript 로직
+│       │   └── README.md
+│       └── package.json       # 패키지 설정
+├── docs/                      # 추가 문서
+├── package.json               # 모노레포 루트 config
+├── README.md                  # 이 파일
+├── LICENSE                    # MIT 라이선스
+├── CHANGELOG.md               # 버전 히스토리
+├── QUICK_START.md             # 빠른 시작 가이드
+├── STRATEGY_GUIDE.md          # 전략 상세 가이드
+└── AUTO_TRADING_GUIDE.md      # 자동 매매 가이드
 ```
+
+### 모노레포 구조의 장점
+✅ **단일 저장소** - 서버와 프론트엔드를 함께 관리
+✅ **일관성** - 통일된 의존성 및 설정
+✅ **용이한 배포** - 함께 버전 관리 및 배포
+✅ **협업 용이** - 팀원들이 같은 저장소에서 작업
 
 ## 설치 방법
 
@@ -85,6 +112,8 @@ source venv/bin/activate  # Windows: venv\Scripts\activate
 
 ### 3. 의존성 설치
 ```bash
+# 백엔드 의존성 설치
+cd packages/server
 pip install -r requirements.txt
 ```
 
@@ -92,6 +121,7 @@ pip install -r requirements.txt
 `.env.example`을 복사하여 `.env` 파일을 만들고 API 키를 입력하세요.
 
 ```bash
+cd packages/server
 cp .env.example .env
 ```
 
@@ -109,6 +139,7 @@ TRADING_MODE=simulation  # 실전: real, 모의: simulation
 ### 1. 서버 실행
 
 ```bash
+cd packages/server
 python main.py
 ```
 
@@ -116,20 +147,21 @@ python main.py
 
 ### 2. 웹 UI 접속
 
-브라우저에서 `frontend/index.html` 파일을 열거나, 다음 명령어로 간단한 HTTP 서버를 실행:
+브라우저에서 `packages/web/frontend/dashboard.html` 파일을 열거나, 다음 명령어로 간단한 HTTP 서버를 실행:
 
 ```bash
-cd frontend
+cd packages/web
 python -m http.server 8080
 ```
 
-그리고 `http://localhost:8080`에 접속하세요.
+그리고 `http://localhost:8080/frontend/dashboard.html`에 접속하세요.
 
 ### 3. API 문서 확인
 
 FastAPI 자동 생성 문서:
 - Swagger UI: `http://localhost:8000/docs`
 - ReDoc: `http://localhost:8000/redoc`
+- 완전한 API 참고: [API_REFERENCE.md](packages/server/API_REFERENCE.md)
 
 ## 전략 커스터마이징
 

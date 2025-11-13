@@ -1,0 +1,26 @@
+{
+  "name": "@upbit-bot/server",
+  "version": "1.0.1",
+  "description": "FastAPI backend for Upbit Trading Bot",
+  "private": true,
+  "type": "module",
+  "python": "^3.8",
+  "scripts": {
+    "start": "python main.py",
+    "start:auto": "python auto_trade_scalping.py",
+    "stop": "python ./stop.sh",
+    "test": "python -m pytest tests/",
+    "lint": "pylint backend/",
+    "format": "black backend/ --line-length=100",
+    "type-check": "mypy backend/"
+  },
+  "keywords": [
+    "upbit",
+    "trading",
+    "bot",
+    "cryptocurrency",
+    "fastapi"
+  ],
+  "author": "upbit-bot",
+  "license": "MIT"
+}

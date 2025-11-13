@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.1] - 2025-11-08
+
+### Fixed
+- WebSocket connection stability issue - connections no longer disconnect every 5 seconds
+- Implemented server-side heartbeat mechanism to keep WebSocket connections alive
+- Added 30-second periodic heartbeat messages to maintain persistent connections
+- Added proper timeout handling for WebSocket message receiving
+
 ## [1.0.0] - 2025-01-XX
 
 ### Added

@@ -1,0 +1,30 @@
+{
+  "name": "upbit-trading-bot",
+  "version": "1.0.1",
+  "description": "Monorepo for Upbit cryptocurrency automated trading bot with FastAPI backend and Vue dashboard",
+  "private": true,
+  "workspaces": [
+    "packages/server",
+    "packages/web"
+  ],
+  "scripts": {
+    "start": "yarn start:server",
+    "start:server": "cd packages/server && python main.py",
+    "start:server:auto": "cd packages/server && python auto_trade_scalping.py",
+    "stop:server": "cd packages/server && ./stop.sh",
+    "dev": "concurrently \"yarn start:server\" \"cd packages/web && python -m http.server 8080\"",
+    "test": "cd packages/server && python -m pytest",
+    "build": "echo 'No build step required for this project'",
+    "api:docs": "cd packages/server && python -m mkdocs serve"
+  },
+  "workspacePublishInfo": [
+    {
+      "name": "@upbit-bot/server",
+      "location": "packages/server"
+    },
+    {
+      "name": "@upbit-bot/web",
+      "location": "packages/web"
+    }
+  ]
+}
