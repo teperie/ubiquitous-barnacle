@@ -14,6 +14,8 @@ from backend.strategies.real_strategies import (
     TrendFollowingStrategy,
     BreakoutStrategy
 )
+from backend.strategies.volume_surge_scalping import VolumeSurgeScalpingStrategy
+from backend.strategies.ultra_fast_scalping import UltraFastScalpingStrategy
 from backend.api.upbit_client import get_upbit_client
 from backend.utils.logger import get_logger
 from backend.utils.config import config_manager
@@ -44,7 +46,10 @@ class StrategyManager:
             # 실전 전략
             "scalping": ScalpingStrategy,
             "trend_following": TrendFollowingStrategy,
-            "breakout": BreakoutStrategy
+            "breakout": BreakoutStrategy,
+            # 고급 전략 (스켈핑 전문)
+            "volume_surge_scalping": VolumeSurgeScalpingStrategy,
+            "ultra_fast_scalping": UltraFastScalpingStrategy
         }
         logger.info(f"Registered {len(self.strategy_classes)} built-in strategies")
 

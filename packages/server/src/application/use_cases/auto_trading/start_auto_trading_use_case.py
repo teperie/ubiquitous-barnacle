@@ -136,9 +136,9 @@ class StartAutoTradingUseCase:
         if not request.name or request.name.strip() == "":
             raise ValueError("Session name is required")
 
-        if request.strategy_type not in ["scalping", "swing", "safe"]:
+        if request.strategy_type not in ["scalping", "swing", "safe", "ultra_fast_scalping"]:
             raise ValueError(
-                "Invalid strategy type. Must be one of: scalping, swing, safe"
+                "Invalid strategy type. Must be one of: scalping, swing, safe, ultra_fast_scalping"
             )
 
         if request.amount_per_trade <= 0:

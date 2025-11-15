@@ -403,27 +403,36 @@ class MarketAnalyzer:
 
     @staticmethod
     def _determine_trend(price_history: List[Dict], rsi: float) -> TrendType:
-        """트렌드 판정"""
+        """트렌드 판정 (SMA + RSI + 최고가/최저가 활용)"""
         if len(price_history) < 10:
             return TrendType.NEUTRAL
 
         closes = [p["close"] for p in price_history[-10:]]
-        recent_high = max(closes[-5:])
-        recent_low = min(closes[-5:])
+        recent_high = max(closes[-5:])  # 최근 5일 최고가
+        recent_low = min(closes[-5:])   # 최근 5일 최저가
         sma_20 = sum(closes) / len(closes)
 
         current = closes[-1]
 
-        # RSI와 가격으로 트렌드 판단
-        if current > sma_20 and rsi > 60:
+        # 현재가가 최근 최고가에 가까운지 확인 (상승 모멘텀)
+        high_range = recent_high - recent_low
+        price_position = (current - recent_low) / high_range if high_range > 0 else 0.5
+
+        # RSI와 가격으로 트렌드 판단 (최고가/최저가 활용)
+        if current > sma_20 and rsi > 60 and price_position > 0.7:
+            # 강한 상승: SMA 위, RSI 강함, 최고가 근처
             return TrendType.STRONG_UPTREND
         elif current > sma_20 and rsi > 50:
+            # 상승: SMA 위, RSI 양호
             return TrendType.UPTREND
-        elif current < sma_20 and rsi < 40:
+        elif current < sma_20 and rsi < 40 and price_position < 0.3:
+            # 강한 하강: SMA 아래, RSI 약함, 최저가 근처
             return TrendType.STRONG_DOWNTREND
         elif current < sma_20 and rsi < 50:
+            # 하강: SMA 아래, RSI 약함
             return TrendType.DOWNTREND
         else:
+            # 중립: 방향성 불명확
             return TrendType.NEUTRAL
 
     @staticmethod
@@ -444,25 +453,52 @@ class MarketAnalyzer:
         macd: float,
         volume_ratio: float
     ) -> float:
-        """모멘텀 점수 계산 (0-100)"""
-        # 1시간 변화율 점수 (-5~5% → 0~100)
-        change_score = max(0, min(100, (change_rate_1h + 5) / 0.1))
+        """모멘텀 점수 계산 (0-100) - 더 정교한 가중치"""
+        # 1시간 변화율 점수 (S-curve 적용)
+        # 양수일 때: 0~5% → 50~100
+        # 음수일 때: -5~0% → 0~50
+        if change_rate_1h > 0:
+            change_score = min(100, 50 + (change_rate_1h / 5) * 50)
+        else:
+            change_score = max(0, 50 + (change_rate_1h / 5) * 50)
 
-        # RSI 점수 (30~70 → 0~100)
-        rsi_score = max(0, min(100, (rsi - 30) / 0.4))
+        # RSI 점수 (40~70이 최적)
+        # RSI < 30: 과매도 (오히려 기회)
+        # RSI 30~40: 낮음 (20점)
+        # RSI 40~70: 좋음 (70~100점)
+        # RSI > 70: 과매수 (낮아짐)
+        if rsi < 30:
+            rsi_score = 50  # 과매도는 반등 기회
+        elif rsi < 40:
+            rsi_score = 40
+        elif rsi <= 70:
+            rsi_score = 50 + ((rsi - 40) / 30) * 50  # 40~70 → 50~100
+        else:
+            rsi_score = max(30, 100 - (rsi - 70) * 5)  # 70 이상 감소
 
-        # MACD 점수 (양수면 점수 높음)
-        macd_score = 50 + min(50, abs(macd) * 100)
+        # MACD 점수 (더 정교한 계산)
+        # MACD > 0: 상승 모멘텀 (30~100)
+        # MACD < 0: 하강 모멘텀 (0~30)
+        if macd > 0:
+            macd_score = 30 + min(70, abs(macd) * 100)
+        else:
+            macd_score = max(0, 30 - abs(macd) * 100)
 
-        # 거래량 점수 (1.5배 이상이면 높음)
-        volume_score = min(100, volume_ratio * 50)
+        # 거래량 점수 (더 세밀한 구간)
+        # 1배: 0점, 1.5배: 75점, 2배 이상: 100점
+        if volume_ratio < 1.0:
+            volume_score = volume_ratio * 30  # 1배 미만은 낮음
+        elif volume_ratio < 1.5:
+            volume_score = 30 + ((volume_ratio - 1.0) / 0.5) * 45  # 30~75
+        else:
+            volume_score = min(100, 75 + (volume_ratio - 1.5) * 20)  # 75~100
 
-        # 가중 평균
+        # 가중 평균 (모멘텀 60%, 거래량 40%)
         momentum = (
-            change_score * 0.3 +
-            rsi_score * 0.3 +
-            macd_score * 0.2 +
-            volume_score * 0.2
+            change_score * 0.25 +
+            rsi_score * 0.35 +
+            macd_score * 0.25 +
+            volume_score * 0.15
         )
 
         return max(0, min(100, momentum))
@@ -473,35 +509,58 @@ class MarketAnalyzer:
         trend: TrendType,
         rsi: float
     ) -> float:
-        """안전도 점수 계산 (0-100)"""
-        # 변동성 점수 (낮을수록 높음)
+        """안전도 점수 계산 (0-100) - 더 정교한 리스크 평가"""
+        # 변동성 점수 (극값에서는 위험, 적절한 변동성이 안전)
         volatility_scores = {
-            Volatility.LOW: 100,
-            Volatility.MODERATE: 75,
-            Volatility.HIGH: 50,
-            Volatility.VERY_HIGH: 25
+            Volatility.LOW: 90,        # 너무 낮으면 거래량 부족 위험
+            Volatility.MODERATE: 100,  # 최적
+            Volatility.HIGH: 60,       # 위험 증가
+            Volatility.VERY_HIGH: 20   # 매우 위험
         }
         vol_score = volatility_scores.get(volatility, 50)
 
-        # 트렌드 점수 (안정적일수록 높음)
+        # 트렌드 점수 (상승 추세가 더 안전)
+        # 강한 상승: 가장 안전
+        # 상승: 안전
+        # 중립: 중간
+        # 하강: 위험
+        # 강한 하강: 매우 위험
         trend_scores = {
-            TrendType.STRONG_UPTREND: 80,
-            TrendType.UPTREND: 70,
-            TrendType.NEUTRAL: 60,
-            TrendType.DOWNTREND: 40,
-            TrendType.STRONG_DOWNTREND: 20
+            TrendType.STRONG_UPTREND: 95,
+            TrendType.UPTREND: 80,
+            TrendType.NEUTRAL: 50,
+            TrendType.DOWNTREND: 25,
+            TrendType.STRONG_DOWNTREND: 10
         }
         trend_score = trend_scores.get(trend, 50)
 
-        # RSI 점수 (30~70이 안전)
-        if 30 <= rsi <= 70:
-            rsi_score = 100
-        elif 20 <= rsi or rsi <= 80:
-            rsi_score = 75
+        # RSI 점수 (더 세분화된 평가)
+        # RSI < 20: 극도의 과매도 (위험)
+        # RSI 20~30: 과매도 (반등 기회)
+        # RSI 30~50: 저점권 (안전성 중간)
+        # RSI 50~70: 최적 (가장 안전)
+        # RSI 70~80: 과매수 (주의)
+        # RSI > 80: 극도의 과매수 (위험)
+        if rsi < 20:
+            rsi_score = 20  # 극도의 과매도는 위험
+        elif rsi < 30:
+            rsi_score = 40  # 과매도
+        elif rsi < 50:
+            rsi_score = 70  # 저점
+        elif rsi <= 70:
+            rsi_score = 100  # 최적
+        elif rsi < 80:
+            rsi_score = 75  # 과매수 주의
         else:
-            rsi_score = 50
+            rsi_score = 30  # 극도의 과매수 위험
 
-        safety = (vol_score * 0.3 + trend_score * 0.4 + rsi_score * 0.3)
+        # 가중 평균 (트렌드 50%, 변동성 30%, RSI 20%)
+        # 트렌드의 방향성이 가장 중요
+        safety = (
+            trend_score * 0.5 +
+            vol_score * 0.3 +
+            rsi_score * 0.2
+        )
         return max(0, min(100, safety))
 
     @staticmethod
@@ -510,21 +569,52 @@ class MarketAnalyzer:
         volatility: Volatility,
         bollinger_position: float
     ) -> float:
-        """기회도 점수 계산 (0-100)"""
-        # 변화율 점수 (큰 변동일수록 높음)
-        change_score = min(100, abs(change_rate_24h) * 5)
+        """기회도 점수 계산 (0-100) - 수익 기회 평가"""
+        # 변화율 점수 (상승 기회 평가)
+        # 양수 변화: 이미 상승했으므로 기회 낮음
+        # 음수 변화: 반등 기회 높음
+        if change_rate_24h < 0:
+            # 하락: 반등 기회 (큰 하락일수록 높음)
+            change_score = min(100, abs(change_rate_24h) * 10)
+        else:
+            # 상승: 추세 추종 기회 (작은 가중치)
+            change_score = min(50, change_rate_24h * 10)
 
-        # 변동성 점수 (적절한 변동성이 높음)
+        # 변동성 점수 (적절한 변동성에서 수익 기회 높음)
+        # LOW: 거래량 부족 (기회 낮음)
+        # MODERATE: 최적 (기회 높음)
+        # HIGH: 변동성 크지만 리스크도 큼 (기회 중간)
+        # VERY_HIGH: 변동성 극심 (기회이나 위험)
         volatility_scores = {
-            Volatility.LOW: 30,
-            Volatility.MODERATE: 100,
-            Volatility.HIGH: 80,
-            Volatility.VERY_HIGH: 40
+            Volatility.LOW: 40,
+            Volatility.MODERATE: 100,  # 최적
+            Volatility.HIGH: 75,       # 좋음
+            Volatility.VERY_HIGH: 55   # 기회이나 위험
         }
         vol_score = volatility_scores.get(volatility, 50)
 
-        # 볼린저 밴드 점수 (극단에 있을수록 높음)
-        bb_score = 100 - (abs(bollinger_position - 0.5) * 100)
+        # 볼린저 밴드 점수 (평균 회귀 기회)
+        # 0.1 이하: 하단 (상승 기회 높음) → 100점
+        # 0.1~0.4: 하단권 (상승 기회) → 80점
+        # 0.4~0.6: 중앙권 (기회 낮음) → 40점
+        # 0.6~0.9: 상단권 (하락 기회) → 60점
+        # 0.9 이상: 상단 (큰 하락 기회) → 90점
+        if bollinger_position <= 0.1:
+            bb_score = 100  # 극도의 저점
+        elif bollinger_position <= 0.4:
+            bb_score = 80 - (bollinger_position - 0.1) / 0.3 * 20  # 80~60
+        elif bollinger_position <= 0.6:
+            bb_score = 40  # 중앙 (기회 낮음)
+        elif bollinger_position <= 0.9:
+            bb_score = 40 + (bollinger_position - 0.6) / 0.3 * 50  # 40~90
+        else:
+            bb_score = 90  # 극도의 고점
 
-        opportunity = (change_score * 0.4 + vol_score * 0.3 + bb_score * 0.3)
+        # 가중 평균 (변동성 50%, 볼린저밴드 35%, 변화율 15%)
+        # 적절한 변동성과 극값 매매가 수익 기회
+        opportunity = (
+            vol_score * 0.5 +
+            bb_score * 0.35 +
+            change_score * 0.15
+        )
         return max(0, min(100, opportunity))

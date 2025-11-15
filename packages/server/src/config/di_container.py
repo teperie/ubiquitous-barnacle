@@ -99,19 +99,19 @@ def get_di_container() -> DIContainer:
 
 def setup_di_container(
     db_session,
-    trade_repository,
-    position_repository,
-    market_provider,
-    notification_service
+    trade_repository=None,
+    position_repository=None,
+    market_provider=None,
+    notification_service=None
 ) -> DIContainer:
     """DI 컨테이너 설정
 
     Args:
         db_session: 데이터베이스 세션
-        trade_repository: 거래 저장소
-        position_repository: 포지션 저장소
-        market_provider: 시장 데이터 제공자
-        notification_service: 알림 서비스
+        trade_repository: 거래 저장소 (선택)
+        position_repository: 포지션 저장소 (선택)
+        market_provider: 시장 데이터 제공자 (선택)
+        notification_service: 알림 서비스 (선택)
 
     Returns:
         구성된 DI 컨테이너
@@ -120,6 +120,16 @@ def setup_di_container(
 
     # 인프라 계층 등록 (싱글톤)
     container.register_singleton("db_session", db_session)
+
+    # 저장소 초기화 - 제공되지 않으면 기본 구현 사용
+    if trade_repository is None:
+        from src.infrastructure.repositories.trade_repository_impl import TradeRepositoryImpl
+        trade_repository = TradeRepositoryImpl(db_session)
+
+    if position_repository is None:
+        from src.infrastructure.repositories.trade_repository_impl import PositionRepositoryImpl
+        position_repository = PositionRepositoryImpl(db_session)
+
     container.register_singleton("trade_repository", trade_repository)
     container.register_singleton("position_repository", position_repository)
     container.register_singleton("market_provider", market_provider)
@@ -142,11 +152,17 @@ def setup_di_container(
 
     # 자동 매매 매니저 등록 (싱글톤)
     def create_auto_trading_manager():
-        from backend.api.upbit_client import get_upbit_client
+        try:
+            from backend.api.upbit_client import get_upbit_client
+            upbit_client = get_upbit_client()
+        except Exception as e:
+            print(f"Warning: Failed to initialize UpbitClient: {e}. Using None.")
+            upbit_client = None
+
         return AutoTradingManager(
             market_analyzer=container.get("market_analyzer"),
             trading_service=container.get("trading_service"),
-            upbit_client=get_upbit_client()
+            upbit_client=upbit_client
         )
 
     container.register_singleton("auto_trading_manager", create_auto_trading_manager())

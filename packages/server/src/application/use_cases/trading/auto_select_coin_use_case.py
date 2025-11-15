@@ -144,7 +144,7 @@ class AutoSelectCoinUseCase:
         self._validate_request(request)
 
         # 2. 전략에 따라 상위 코인 조회
-        if request.strategy_type == "scalping":
+        if request.strategy_type == "scalping" or request.strategy_type == "ultra_fast_scalping":
             return self.market_analyzer.get_best_coins_for_scalping(
                 limit=request.limit
             )
@@ -184,10 +184,10 @@ class AutoSelectCoinUseCase:
     @staticmethod
     def _validate_request(request: AutoSelectCoinUseCaseRequest):
         """요청 검증"""
-        if request.strategy_type not in ["scalping", "swing", "safe"]:
+        if request.strategy_type not in ["scalping", "swing", "safe", "ultra_fast_scalping"]:
             raise ValueError(
                 f"Invalid strategy type: {request.strategy_type}. "
-                "Must be one of: scalping, swing, safe"
+                "Must be one of: scalping, swing, safe, ultra_fast_scalping"
             )
 
         if request.amount <= 0:
