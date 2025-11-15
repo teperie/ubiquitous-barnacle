@@ -365,34 +365,23 @@ async def start_ultra_fast_scalping(request: UltraFastScalpingRequest):
     - enabled_coins: 거래 코인 목록 (기본: 모든 코인)
     """
     try:
-        from src.config.di_container import get_di_container
-        from src.domain.services.auto_trading_manager import (
-            AutoTradingConfig,
-            TradingFrequency
-        )
+        from backend.strategies.ultra_fast_scalping_manager import get_ultra_fast_manager
 
-        container = get_di_container()
-        auto_trading_manager = container.get("auto_trading_manager")
+        manager = get_ultra_fast_manager()
 
-        if auto_trading_manager is None:
-            raise HTTPException(status_code=500, detail="AutoTradingManager not initialized")
-
-        # 극고속 스켈핑용 설정 (1초 단위 모니터링)
-        config = AutoTradingConfig(
-            name="Ultra Fast Scalping (Tick-Based)",
-            strategy_type="ultra_fast_scalping",
-            amount_per_trade=request.amount_per_trade,
-            max_daily_trades=request.max_daily_trades,
-            frequency=TradingFrequency.EVERY_1MIN,  # 1분 단위로 틱 확인
-            auto_take_profit=request.take_profit_percent,
-            auto_stop_loss=request.stop_loss_percent,
-            enabled_coins=request.enabled_coins,
-            min_confidence=70.0
-        )
+        # 설정 생성
+        config = {
+            "amount_per_trade": request.amount_per_trade,
+            "max_daily_trades": request.max_daily_trades,
+            "take_profit_percent": request.take_profit_percent,
+            "stop_loss_percent": request.stop_loss_percent,
+            "volume_multiplier": request.volume_multiplier,
+            "enabled_coins": request.enabled_coins
+        }
 
         # 세션 생성 및 시작
-        session = auto_trading_manager.create_session(config)
-        session = auto_trading_manager.start_session(session.id)
+        session = await manager.create_session(config)
+        session = await manager.start_session(session.id)
 
         logger.info(f"Ultra Fast Scalping session started: {session.id}")
 
@@ -425,7 +414,7 @@ async def start_ultra_fast_scalping(request: UltraFastScalpingRequest):
         }
 
     except Exception as e:
-        logger.error(f"Error starting ultra fast scalping: {e}")
+        logger.error(f"Error starting ultra fast scalping: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -433,15 +422,10 @@ async def start_ultra_fast_scalping(request: UltraFastScalpingRequest):
 async def get_ultra_fast_status(session_id: str):
     """극고속 스켈핑 자동매매 상태 조회"""
     try:
-        from src.config.di_container import get_di_container
+        from backend.strategies.ultra_fast_scalping_manager import get_ultra_fast_manager
 
-        container = get_di_container()
-        auto_trading_manager = container.get("auto_trading_manager")
-
-        if auto_trading_manager is None:
-            raise HTTPException(status_code=500, detail="AutoTradingManager not initialized")
-
-        session = auto_trading_manager.get_session(session_id)
+        manager = get_ultra_fast_manager()
+        session = await manager.get_session(session_id)
 
         if session is None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
@@ -474,15 +458,10 @@ async def get_ultra_fast_status(session_id: str):
 async def stop_ultra_fast_scalping(session_id: str):
     """극고속 스켈핑 자동매매 중지"""
     try:
-        from src.config.di_container import get_di_container
+        from backend.strategies.ultra_fast_scalping_manager import get_ultra_fast_manager
 
-        container = get_di_container()
-        auto_trading_manager = container.get("auto_trading_manager")
-
-        if auto_trading_manager is None:
-            raise HTTPException(status_code=500, detail="AutoTradingManager not initialized")
-
-        session = auto_trading_manager.stop_session(session_id)
+        manager = get_ultra_fast_manager()
+        session = await manager.stop_session(session_id)
 
         logger.info(f"Ultra Fast Scalping session stopped: {session_id}")
 
