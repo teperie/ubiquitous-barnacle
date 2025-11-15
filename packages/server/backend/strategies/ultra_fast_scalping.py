@@ -116,7 +116,7 @@ class UltraFastScalpingStrategy(BaseStrategy):
         is_surge = avg_volume > 0 and current_volume >= avg_volume * multiplier
 
         if is_surge:
-            logger.info(f"[{self.ticker}] VOLUME SURGE DETECTED: {current_volume/avg_volume:.2f}x")
+            logger.debug(f"[{self.ticker}] VOLUME SURGE DETECTED: {current_volume/avg_volume:.2f}x")
 
         return is_surge
 
@@ -127,7 +127,7 @@ class UltraFastScalpingStrategy(BaseStrategy):
         is_surging = surge >= threshold
 
         if is_surging:
-            logger.info(f"[{self.ticker}] PRICE SURGE: +{surge*100:.2f}%")
+            logger.debug(f"[{self.ticker}] PRICE SURGE: +{surge*100:.2f}%")
 
         return is_surging
 
@@ -140,7 +140,7 @@ class UltraFastScalpingStrategy(BaseStrategy):
         is_bullish = rsi > threshold
 
         if is_bullish:
-            logger.info(f"[{self.ticker}] RSI BULLISH: {rsi:.1f}")
+            logger.debug(f"[{self.ticker}] RSI BULLISH: {rsi:.1f}")
 
         return is_bullish
 
@@ -152,7 +152,7 @@ class UltraFastScalpingStrategy(BaseStrategy):
         is_positive = macd > 0
 
         if is_positive:
-            logger.info(f"[{self.ticker}] MACD POSITIVE: {macd:.6f}")
+            logger.debug(f"[{self.ticker}] MACD POSITIVE: {macd:.6f}")
 
         return is_positive
 
@@ -173,7 +173,9 @@ class UltraFastScalpingStrategy(BaseStrategy):
         is_uptrend = rsi_ok and macd_ok
 
         if is_uptrend:
-            logger.info(f"[{self.ticker}] UPTREND ACTIVE: RSI={rsi:.1f if rsi else None}, MACD={'positive' if macd_ok else 'negative'}")
+            rsi_text = f"{rsi:.1f}" if rsi else "N/A"
+            macd_text = "positive" if macd_ok else "negative"
+            logger.debug(f"[{self.ticker}] UPTREND ACTIVE: RSI={rsi_text}, MACD={macd_text}")
 
         return is_uptrend
 
