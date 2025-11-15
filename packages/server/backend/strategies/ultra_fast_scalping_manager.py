@@ -352,10 +352,10 @@ class UltraFastScalpingManager:
             return []
 
         try:
-            # Upbit에서 인기 코인 상위 50개 조회
+            # Upbit에서 인기 코인 상위 50개 조회 (이미 "KRW-BTC" 형식으로 반환됨)
             coins = self.upbit_client.get_tickers()
             if coins:
-                return [f"KRW-{c}" for c in coins[:50]]
+                return coins[:50]
         except Exception as e:
             logger.error(f"Error getting coin list: {str(e)}")
 
