@@ -152,20 +152,20 @@ class UltraFastScalpingManager:
                     await asyncio.sleep(1)  # 1초 대기
 
                 except asyncio.CancelledError:
-                    logger.info(f"[ULTRA-FAST-{session.id}] Task cancelled")
+                    logger.info(f"[ULTRA-FAST] Session {session.id} cancelled")
                     break
                 except Exception as e:
-                    logger.error(f"[ULTRA-FAST-{session.id}] Error in cycle #{cycle_count}: {str(e)}")
+                    logger.debug(f"[ULTRA-FAST] Cycle error: {str(e)}")
                     session.error_count += 1
                     session.error_message = str(e)
                     if session.error_count > 10:
-                        logger.error(f"[ULTRA-FAST-{session.id}] Too many errors, stopping session")
+                        logger.error(f"[ULTRA-FAST] Too many errors, stopping session {session.id}")
                         session.status = UltraFastSessionStatus.ERROR
                         break
                     await asyncio.sleep(5)
 
         except Exception as e:
-            logger.error(f"[ULTRA-FAST-{session.id}] Fatal error: {str(e)}")
+            logger.error(f"[ULTRA-FAST] Fatal error: {str(e)}")
             session.status = UltraFastSessionStatus.ERROR
             session.error_message = str(e)
 
@@ -205,7 +205,7 @@ class UltraFastScalpingManager:
                     # 보유 현금 확인
                     balance = self.upbit_client.get_balance("KRW")
                     if not balance or balance < 100000:  # 최소 100,000 KRW 필요
-                        logger.warning(f"[ULTRA-FAST-{session.id}] Insufficient balance for {ticker}")
+                        logger.debug(f"[ULTRA-FAST] Insufficient balance ({balance}KRW) for {ticker}")
                         continue
 
                     # 실제 매수 금액 결정 (보유 현금과 설정 금액 중 작은 것)
@@ -218,7 +218,7 @@ class UltraFastScalpingManager:
                     return
 
             except Exception as e:
-                logger.debug(f"[ULTRA-FAST-{session.id}] Error analyzing {ticker}: {str(e)}")
+                logger.debug(f"[ULTRA-FAST] Error analyzing {ticker}: {str(e)}")
                 continue
 
     async def _execute_buy(
@@ -237,7 +237,7 @@ class UltraFastScalpingManager:
             # 매수 주문
             order = self.upbit_client.buy_market(ticker, amount)
             if not order:
-                logger.warning(f"[ULTRA-FAST-{session.id}] Failed to buy {ticker}")
+                logger.debug(f"[ULTRA-FAST] Failed to buy {ticker}")
                 return
 
             # 포지션 정보 저장
@@ -252,10 +252,10 @@ class UltraFastScalpingManager:
                 session.daily_trades += 1
                 session.total_trades += 1
 
-            logger.info(f"[ULTRA-FAST-{session.id}] BOUGHT {ticker}: {amount:,.0f} KRW @ {price:,.0f}")
+            logger.info(f"[BUY] {ticker} | {amount:,.0f}KRW @ {price:,.0f}KRW | 거래 #{session.total_trades}")
 
         except Exception as e:
-            logger.error(f"[ULTRA-FAST-{session.id}] Error buying {ticker}: {str(e)}")
+            logger.error(f"[ULTRA-FAST] Error buying {ticker}: {str(e)}")
 
     async def _monitor_positions(
         self,
@@ -294,12 +294,12 @@ class UltraFastScalpingManager:
 
                     if should_sell:
                         # 매도 실행
-                        await self._execute_sell(session, ticker, current_price, position, profit_pct, reason)
+                        await self._execute_sell(ticker, current_price, position, profit_pct, reason)
                         tickers_to_remove.append(ticker)
-                        logger.info(f"[ULTRA-FAST-{session.id}] SOLD {ticker}: {profit_pct:+.2f}% | {reason}")
+                        logger.info(f"[SELL] {ticker} | {profit_pct:+.2f}% | {reason}")
 
             except Exception as e:
-                logger.debug(f"[ULTRA-FAST-{session.id}] Error monitoring {ticker}: {str(e)}")
+                logger.debug(f"[ULTRA-FAST] Error monitoring {ticker}: {str(e)}")
 
         # 매도된 코인 제거
         async with self.lock:
@@ -316,7 +316,6 @@ class UltraFastScalpingManager:
 
     async def _execute_sell(
         self,
-        session: UltraFastSession,
         ticker: str,
         price: float,
         position: Dict,
@@ -344,7 +343,7 @@ class UltraFastScalpingManager:
                         position['sell_time'] = datetime.now().isoformat()
 
         except Exception as e:
-            logger.error(f"[ULTRA-FAST-{session.id}] Error selling {ticker}: {str(e)}")
+            logger.error(f"[ULTRA-FAST] Error selling {ticker}: {str(e)}")
 
     def _get_all_coins(self) -> List[str]:
         """전체 코인 목록 조회"""
