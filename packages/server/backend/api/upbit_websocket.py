@@ -187,14 +187,33 @@ class UpbitWebSocketClient:
     async def _process_message(self, message: str) -> None:
         """메시지 처리"""
         try:
-            # PONG 응답 체크
-            if message == "PONG":
-                self.last_pong = datetime.now()
-                logger.debug("[WebSocket] PONG received")
-                return
+            # 텍스트 메시지 체크 (PING/PONG 또는 UP 상태)
+            if isinstance(message, str):
+                if message == "PONG":
+                    self.last_pong = datetime.now()
+                    logger.debug("[WebSocket] PONG received")
+                    return
+                elif message == "PING":
+                    # 서버의 PING에 응답
+                    try:
+                        await self.ws.send("PONG")
+                        logger.debug("[WebSocket] PONG sent")
+                    except Exception as e:
+                        logger.error(f"[WebSocket] PONG send error: {str(e)}")
+                    return
 
             # JSON 파싱
             data = json.loads(message)
+
+            # 상태 메시지 체크
+            if isinstance(data, dict) and "status" in data:
+                if data["status"] == "UP":
+                    self.last_pong = datetime.now()
+                    logger.debug("[WebSocket] UP status received (heartbeat)")
+                    return
+                else:
+                    logger.debug(f"[WebSocket] Status message: {data['status']}")
+                    return
 
             # 데이터 타입 확인
             if isinstance(data, list):
@@ -202,8 +221,11 @@ class UpbitWebSocketClient:
                 if len(data) >= 5:
                     await self._process_trade_tick(data)
             elif isinstance(data, dict):
-                # 기타 메시지 (구독 확인 등)
-                logger.debug(f"[WebSocket] Dict message: {data}")
+                # 기타 메시지 (구독 확인, 에러 등)
+                if "error" in data:
+                    logger.warning(f"[WebSocket] Error message: {data}")
+                else:
+                    logger.debug(f"[WebSocket] Dict message: {data}")
 
         except json.JSONDecodeError as e:
             logger.debug(f"[WebSocket] JSON decode error: {str(e)}")
