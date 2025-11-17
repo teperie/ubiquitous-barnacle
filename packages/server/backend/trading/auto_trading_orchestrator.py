@@ -1,0 +1,288 @@
+"""
+Automated Trading Orchestrator - Main entry point for automated trading system
+Coordinates all components: WebSocket, pattern detection, trading, and exit management
+"""
+
+import asyncio
+import logging
+from typing import Optional, Dict
+from datetime import datetime
+
+logger = logging.getLogger(__name__)
+
+
+class AutoTradingOrchestrator:
+    """
+    Main orchestrator for automated trading system
+
+    Responsibilities:
+    - Coordinate all trading components
+    - Manage real-time data flow
+    - Orchestrate pattern detection → entry → exit
+    """
+
+    def __init__(
+        self,
+        ws_client,
+        api_client,
+        trader,
+        exit_controller,
+        pattern_detector,
+        forbidden_filter,
+        volume_analyzer,
+    ):
+        """
+        Initialize orchestrator
+
+        Args:
+            ws_client: UpbitWebSocketClient
+            api_client: Upbit REST API client
+            trader: AutomatedTrader
+            exit_controller: ExitController
+            pattern_detector: PatternDetector
+            forbidden_filter: ForbiddenPatternFilter
+            volume_analyzer: VolumeAnalyzer
+        """
+        self.ws_client = ws_client
+        self.api_client = api_client
+        self.trader = trader
+        self.exit_controller = exit_controller
+        self.pattern_detector = pattern_detector
+        self.forbidden_filter = forbidden_filter
+        self.volume_analyzer = volume_analyzer
+
+        self.is_running = False
+        self.processing_task: Optional[asyncio.Task] = None
+
+        logger.info("[Orchestrator] Initialized")
+
+    async def start(self, session_id: str, config: Dict = None) -> None:
+        """Start automated trading orchestrator"""
+        if self.is_running:
+            logger.warning("[Orchestrator] Already running")
+            return
+
+        try:
+            # Start all components
+            await self.trader.start_session(session_id, config)
+            await self.exit_controller.start_monitoring()
+
+            # Register WebSocket callbacks
+            self.ws_client.on_aggregated = self._on_aggregated_tick
+            self.ws_client.on_tick = self._on_tick
+
+            self.is_running = True
+            self.processing_task = asyncio.create_task(self._event_processing_loop())
+
+            logger.info(f"[Orchestrator] Started for session {session_id}")
+
+        except Exception as e:
+            logger.error(f"[Orchestrator] Start error: {str(e)}")
+            self.is_running = False
+            raise
+
+    async def stop(self) -> None:
+        """Stop orchestrator and close all positions"""
+        self.is_running = False
+
+        try:
+            if self.processing_task:
+                self.processing_task.cancel()
+                try:
+                    await self.processing_task
+                except asyncio.CancelledError:
+                    pass
+
+            await self.trader.stop_session()
+            await self.exit_controller.stop_monitoring()
+
+            logger.info("[Orchestrator] Stopped")
+
+        except Exception as e:
+            logger.error(f"[Orchestrator] Stop error: {str(e)}")
+
+    def _on_tick(self, tick_data) -> None:
+        """Handle individual tick (체결) data from WebSocket"""
+        try:
+            if not self.is_running:
+                return
+
+            ticker = tick_data.ticker
+            # Tick data is automatically processed by WebSocket
+            # Used here for real-time monitoring
+
+        except Exception as e:
+            logger.debug(f"[Orchestrator] Tick processing error: {str(e)}")
+
+    def _on_aggregated_tick(self, agg_tick) -> None:
+        """Handle 5-second aggregated tick data from WebSocket"""
+        try:
+            if not self.is_running:
+                return
+
+            ticker = agg_tick.ticker
+
+            # Update volume metrics
+            self.volume_analyzer.update_volume(ticker, agg_tick.volume)
+
+            # Schedule pattern detection (don't block)
+            asyncio.create_task(self._process_patterns(ticker, agg_tick))
+
+        except Exception as e:
+            logger.error(f"[Orchestrator] Aggregated tick error: {str(e)}")
+
+    async def _process_patterns(self, ticker: str, agg_tick) -> None:
+        """
+        Process pattern detection for a ticker
+
+        Flow:
+        1. Validate forbidden patterns
+        2. Detect Pattern A, B, C
+        3. Execute entry if signal detected
+        """
+        try:
+            # Check if we can trade this ticker
+            if not self.trader.can_trade():
+                return
+
+            if not self.trader.can_enter_ticker(ticker):
+                return
+
+            # Get orderbook data for validation
+            latest_ticks = self.ws_client.get_latest_ticks(ticker, count=5)
+            if not latest_ticks:
+                return
+
+            # 1. Forbidden pattern check
+            spread = self._calculate_spread(latest_ticks)
+            candle_color = "red" if agg_tick.close_price < agg_tick.open_price else "green"
+
+            forbidden_result = self.forbidden_filter.check_all(
+                ticker=ticker,
+                current_price=agg_tick.close_price,
+                spread_pct=spread,
+                candle_color=candle_color,
+                candle_volume=agg_tick.volume,
+                avg_volume_baseline=self.volume_analyzer._calculate_baseline(ticker),
+                market_cap_krw=0,  # TODO: Get from market data
+                daily_change_pct=0,  # TODO: Get from market data
+                market_warning="NONE",  # TODO: Get from ticker data
+            )
+
+            if not forbidden_result.is_allowed:
+                logger.debug(f"[Orchestrator] {ticker}: Forbidden - {forbidden_result.reason}")
+                return
+
+            # 2. Pattern detection
+            signal = await self._detect_signals(ticker, agg_tick, latest_ticks)
+
+            if signal:
+                logger.info(f"[Orchestrator] {signal}")
+
+                # 3. Execute entry
+                position_id = await self.trader.enter_position(
+                    ticker=ticker,
+                    pattern_type=signal.pattern_type,
+                    entry_price=signal.entry_price,
+                    pattern_confidence=signal.confidence,
+                    entry_indicators=signal.indicators,
+                )
+
+                if position_id:
+                    logger.info(f"[Orchestrator] Position opened: {position_id}")
+                    # Pattern detector will reset state after entry
+                    self.pattern_detector.reset_pattern_state(ticker, signal.pattern_type)
+
+        except Exception as e:
+            logger.error(f"[Orchestrator] Pattern processing error for {ticker}: {str(e)}")
+
+    async def _detect_signals(self, ticker: str, agg_tick, latest_ticks):
+        """Detect Pattern A, B, or C signals"""
+        try:
+            # Try Pattern A first (most common)
+            signal = await self.pattern_detector.detect_pattern_a(
+                ticker=ticker,
+                current_price=agg_tick.close_price,
+                recent_ticks=latest_ticks,
+                ask_bid_data={
+                    "best_ask_price": agg_tick.close_price * 1.001,  # Approx
+                    "best_bid_price": agg_tick.close_price * 0.999,  # Approx
+                },
+            )
+
+            if signal:
+                return signal
+
+            # Pattern B and C detection would go here
+            # (Similar structure, different conditions)
+
+            return None
+
+        except Exception as e:
+            logger.debug(f"[Orchestrator] Signal detection error: {str(e)}")
+            return None
+
+    def _calculate_spread(self, ticks) -> float:
+        """Calculate bid-ask spread from ticks"""
+        if not ticks or len(ticks) < 2:
+            return 0.0
+
+        # Approximate spread from tick history
+        prices = [t.trade_price for t in ticks]
+        min_price = min(prices)
+        max_price = max(prices)
+
+        if min_price <= 0:
+            return 0.0
+
+        return (max_price - min_price) / min_price
+
+    async def _event_processing_loop(self) -> None:
+        """Background loop for non-blocking event processing"""
+        while self.is_running:
+            try:
+                await asyncio.sleep(1)  # Light background processing
+
+            except asyncio.CancelledError:
+                logger.info("[Orchestrator] Event loop cancelled")
+                break
+            except Exception as e:
+                logger.error(f"[Orchestrator] Event loop error: {str(e)}")
+                await asyncio.sleep(1)
+
+    def get_status(self) -> Dict:
+        """Get orchestrator status"""
+        return {
+            "is_running": self.is_running,
+            "trader_status": "running" if self.trader.is_running else "stopped",
+            "exit_monitoring": self.exit_controller.is_monitoring,
+            "timestamp": datetime.now().isoformat(),
+        }
+
+
+# Global instance
+_orchestrator: Optional[AutoTradingOrchestrator] = None
+
+
+def get_orchestrator(
+    ws_client,
+    api_client,
+    trader,
+    exit_controller,
+    pattern_detector,
+    forbidden_filter,
+    volume_analyzer,
+) -> AutoTradingOrchestrator:
+    """Get or create global orchestrator instance"""
+    global _orchestrator
+    if _orchestrator is None:
+        _orchestrator = AutoTradingOrchestrator(
+            ws_client=ws_client,
+            api_client=api_client,
+            trader=trader,
+            exit_controller=exit_controller,
+            pattern_detector=pattern_detector,
+            forbidden_filter=forbidden_filter,
+            volume_analyzer=volume_analyzer,
+        )
+    return _orchestrator
