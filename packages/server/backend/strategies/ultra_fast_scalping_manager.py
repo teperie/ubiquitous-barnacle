@@ -125,8 +125,8 @@ class UltraFastScalpingManager:
         # 거래할 코인 목록 결정
         coins_to_trade = enabled_coins if enabled_coins else self._get_all_coins()
 
-        logger.info(f"[ULTRA-FAST-{session.id}] Starting with {len(coins_to_trade)} coins")
-        logger.info(f"[ULTRA-FAST-{session.id}] Config: BUY={amount_per_trade} | TP={take_profit_pct}% | SL={stop_loss_pct}%")
+        logger.info(f"[ULTRA-FAST-{session.id}] Starting with {len(coins_to_trade)} coins (all coins)")
+        logger.info(f"[ULTRA-FAST-{session.id}] Config: VOL={volume_multiplier}x | BUY={amount_per_trade} | TP={take_profit_pct}% | SL={stop_loss_pct}%")
 
         cycle_count = 0
 
@@ -405,10 +405,11 @@ class UltraFastScalpingManager:
             return []
 
         try:
-            # Upbit에서 인기 코인 상위 50개 조회 (이미 "KRW-BTC" 형식으로 반환됨)
+            # Upbit에서 전체 거래 가능한 코인 조회 (모든 코인 분석)
             coins = self.upbit_client.get_tickers()
             if coins:
-                return coins[:50]
+                logger.info(f"[ULTRA-FAST] Total coins to analyze: {len(coins)}")
+                return coins  # 전체 코인 반환 (제한 없음)
         except Exception as e:
             logger.error(f"Error getting coin list: {str(e)}")
 
