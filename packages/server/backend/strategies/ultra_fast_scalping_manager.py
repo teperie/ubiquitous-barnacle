@@ -348,10 +348,18 @@ class UltraFastScalpingManager:
                 # 전략에서 매도 판단
                 strategy = position.get('strategy')
                 if strategy:
+                    # OHLCV 데이터 조회 (매도 판단에 필수: RSI, MACD, 상승추세 계산)
+                    df = self.upbit_client.get_ohlcv(ticker, interval="minute1", count=200)
+
+                    if df is None or df.empty:
+                        logger.debug(f"[ULTRA-FAST] Failed to get OHLCV for {ticker} - skipping sell check")
+                        continue
+
                     # 매도 판단 (손절, 익절, 상승추세 보류)
                     should_sell, reason = strategy.should_sell(
                         current_price=current_price,
-                        buy_price=buy_price
+                        data=df,
+                        avg_buy_price=buy_price
                     )
 
                     if should_sell:
