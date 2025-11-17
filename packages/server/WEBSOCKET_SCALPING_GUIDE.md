@@ -61,6 +61,25 @@ Upbit WebSocket을 기반으로 한 **실시간 틱 데이터** 극고속 스켈
 
 ---
 
+## 최신 개선사항 (Latest Updates)
+
+### 1. 비동기 논블로킹 API (Non-blocking API Response)
+- ✅ API는 **즉시 응답** (100ms 내)
+- ✅ WebSocket 연결은 백그라운드에서 진행 (2-3초)
+- ✅ 세션 상태는 `CONNECTING` → `RUNNING`으로 자동 변경
+
+### 2. 자동 재연결 (Auto-reconnection)
+- ✅ 연결이 끊기면 **자동 재연결** (5-60초 지수 백오프)
+- ✅ 재연결 성공 시 메시지 수신 루프 자동 재시작
+- ✅ 재연결 실패 시 대기 시간 두배 증가
+
+### 3. 적절한 에러 처리 (Proper Error Handling)
+- ✅ WebSocket 코드 1000 = 정상 종료 (error 아님)
+- ✅ 서버 UP 상태 메시지를 하트비트로 인식
+- ✅ PING/PONG 교환 제대로 처리
+
+---
+
 ## 파일 구조
 
 ### 1. 웹소켓 연결 관리 `backend/api/upbit_websocket.py`
