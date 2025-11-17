@@ -265,3 +265,103 @@ class WebsocketTrade(Base):
 
     def __repr__(self):
         return f"<WebsocketTrade {self.ticker} {self.entry_pattern} session={self.session_id}>"
+
+
+class AutomatedTradingSession(Base):
+    """Automated trading session metadata"""
+    __tablename__ = "automated_trading_sessions"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    session_id = Column(String(50), unique=True, nullable=False, index=True)
+    status = Column(String(20), nullable=False, default="running")  # running, paused, stopped, completed
+    start_time = Column(DateTime, nullable=False)
+    end_time = Column(DateTime, nullable=True)
+
+    # Configuration
+    max_entries_per_coin = Column(Integer, default=2)
+    position_size_pct = Column(Float, default=0.35)  # 35%
+    take_profit_pct = Column(Float, default=0.01)  # 1%
+    stop_loss_pct = Column(Float, default=-0.005)  # -0.5%
+    max_holding_seconds = Column(Integer, default=40)
+
+    # Session statistics
+    total_trades = Column(Integer, default=0)
+    winning_trades = Column(Integer, default=0)
+    losing_trades = Column(Integer, default=0)
+    breakeven_trades = Column(Integer, default=0)
+    win_rate = Column(Float, default=0.0)
+
+    # Financial metrics
+    total_profit_krw = Column(Float, default=0.0)
+    total_loss_krw = Column(Float, default=0.0)
+    net_profit_krw = Column(Float, default=0.0)
+
+    # Pattern breakdown
+    pattern_a_trades = Column(Integer, default=0)
+    pattern_b_trades = Column(Integer, default=0)
+    pattern_c_trades = Column(Integer, default=0)
+
+    # Exit breakdown
+    tp_exits = Column(Integer, default=0)
+    sl_exits = Column(Integer, default=0)
+    time_exits = Column(Integer, default=0)
+    manual_exits = Column(Integer, default=0)
+
+    # Risk metrics
+    max_drawdown = Column(Float, default=0.0)
+    profit_factor = Column(Float, default=0.0)
+    avg_holding_seconds = Column(Float, default=0.0)
+    max_consecutive_losses = Column(Integer, default=0)
+
+    # Metadata
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f"<AutomatedTradingSession {self.session_id} status={self.status}>"
+
+
+class AutomatedTrade(Base):
+    """Individual automated trade record with full analytics"""
+    __tablename__ = "automated_trades"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    trade_id = Column(String(50), unique=True, nullable=False, index=True)
+    session_id = Column(String(50), nullable=False, index=True)
+    ticker = Column(String(20), nullable=False, index=True)
+
+    # Entry details
+    pattern_type = Column(String(1), nullable=False)  # A, B, C
+    entry_price = Column(Float, nullable=False)
+    entry_amount_krw = Column(Float, nullable=False)
+    entry_time = Column(DateTime, nullable=False)
+
+    # Entry indicators
+    volume_ratio = Column(Float, nullable=True)  # Pattern-specific volume metrics
+    fill_ratio = Column(Float, nullable=True)  # For Pattern A execution strength
+    bid_pressure = Column(Float, nullable=True)  # For Pattern B orderbook pressure
+    recovery_pct = Column(Float, nullable=True)  # For Pattern C V-recovery %
+
+    # Exit details
+    exit_price = Column(Float, nullable=True)
+    exit_time = Column(DateTime, nullable=True)
+    exit_reason = Column(String(50), nullable=True)  # take_profit, stop_loss, time_limit, manual
+
+    # P/L metrics
+    profit_krw = Column(Float, nullable=True)
+    profit_pct = Column(Float, nullable=True)
+    holding_seconds = Column(Integer, nullable=True)
+
+    # Position parameters
+    stop_loss_price = Column(Float, nullable=False)
+    take_profit_price = Column(Float, nullable=False)
+    max_holding_seconds = Column(Integer, nullable=False)
+
+    # Status
+    status = Column(String(20), nullable=False, default="open")  # open, closed, cancelled
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f"<AutomatedTrade {self.trade_id} {self.ticker} {self.pattern_type} P/L={self.profit_pct:.2%}>"
