@@ -113,6 +113,9 @@ class UpbitWebSocketClient:
             # 메시지 수신 루프를 별도 태스크로 실행 (논블로킹)
             asyncio.create_task(self._receive_loop())
 
+            # 재연결 루프 시작 (연결이 끊기면 자동 재연결)
+            asyncio.create_task(self._reconnect_loop(codes))
+
             return True
 
         except Exception as e:
@@ -142,6 +145,8 @@ class UpbitWebSocketClient:
 
     async def _receive_loop(self) -> None:
         """메시지 수신 루프"""
+        import websockets
+
         ping_interval = 120  # Upbit 120초 타임아웃
         last_ping = datetime.now()
 
@@ -167,6 +172,14 @@ class UpbitWebSocketClient:
 
         except asyncio.CancelledError:
             logger.info("[WebSocket] Receive loop cancelled")
+            self.is_connected = False
+        except websockets.exceptions.ConnectionClosed as e:
+            # WebSocket 정상 종료 (1000) 또는 비정상 종료
+            if e.rcvd and e.rcvd.code == 1000:
+                logger.info(f"[WebSocket] Connection closed normally (code: {e.rcvd.code})")
+            else:
+                logger.warning(f"[WebSocket] Connection closed abnormally: {e}")
+            self.is_connected = False
         except Exception as e:
             logger.error(f"[WebSocket] Receive loop error: {str(e)}")
             self.is_connected = False
@@ -305,6 +318,53 @@ class UpbitWebSocketClient:
 
         except Exception as e:
             logger.error(f"[WebSocket] Unsubscribe error: {str(e)}")
+
+    async def _reconnect_loop(self, codes: List[str]) -> None:
+        """자동 재연결 루프 (연결이 끊기면 자동으로 재연결)"""
+        reconnect_delay = 5  # 초기 재연결 대기 시간
+        max_delay = 60  # 최대 재연결 대기 시간
+
+        while True:
+            try:
+                # 연결이 끊기면 대기
+                while self.is_connected:
+                    await asyncio.sleep(1)
+
+                # 연결이 끊겼으면 재연결 시도
+                if not self.is_connected:
+                    logger.warning(f"[WebSocket] Connection lost, reconnecting in {reconnect_delay}s...")
+                    await asyncio.sleep(reconnect_delay)
+
+                    logger.info("[WebSocket] Attempting to reconnect...")
+                    try:
+                        uri = "wss://api.upbit.com/websocket/v1"
+                        self.ws = await websockets.connect(uri)
+                        self.is_connected = True
+                        self.subscribed_tickers = codes
+
+                        logger.info(f"[WebSocket] Reconnected to {uri}")
+
+                        # 구독 메시지 전송
+                        await self._subscribe(codes)
+
+                        # 메시지 수신 루프 다시 시작
+                        asyncio.create_task(self._receive_loop())
+
+                        # 성공하면 초기 값으로 리셋
+                        reconnect_delay = 5
+                        logger.info("[WebSocket] Reconnected successfully")
+
+                    except Exception as e:
+                        # 재연결 실패시 대기 시간 증가 (지수 백오프)
+                        reconnect_delay = min(reconnect_delay * 2, max_delay)
+                        logger.warning(f"[WebSocket] Reconnect failed: {str(e)}, next try in {reconnect_delay}s")
+
+            except asyncio.CancelledError:
+                logger.info("[WebSocket] Reconnect loop cancelled")
+                break
+            except Exception as e:
+                logger.error(f"[WebSocket] Reconnect loop error: {str(e)}")
+                await asyncio.sleep(reconnect_delay)
 
     async def disconnect(self) -> None:
         """연결 종료"""
