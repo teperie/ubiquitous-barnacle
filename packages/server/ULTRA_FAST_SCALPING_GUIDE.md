@@ -9,12 +9,12 @@
 ## 핵심 특징
 
 ### 1️⃣ 거래량 우선 분석 (Volume First)
-- 거래량이 평균의 **3배 이상**인 코인만 대상
+- 거래량이 평균의 **2.5배 이상**인 코인만 대상 (최적화: 3.0→2.5)
 - 급등 감지를 위한 **필수 조건**
 - 다른 모든 지표보다 우선순위 1번
 
 ```
-조건: 현재 거래량 >= 평균 거래량 × 3.0
+조건: 현재 거래량 >= 평균 거래량 × 2.5
 ```
 
 ### 2️⃣ 매 틱마다 익절/손절 판단
@@ -44,7 +44,7 @@
 ```
 ┌─────────────────────────────────────┐
 │ 우선순위 1: 거래량 급증 (REQUIRED) │ ← 반드시 만족해야 함
-│  └─ 거래량 3배 이상                 │
+│  └─ 거래량 2.5배 이상 (최적화)      │
 ├─────────────────────────────────────┤
 │ 우선순위 2: 가격 상승                │ ← 3개 조건 모두 만족
 │  └─ 최근 저점 대비 1% 상승          │    할 때만 매수
@@ -202,7 +202,7 @@ curl -X POST http://localhost:8000/api/strategies/ultra-fast-scalping/stop/abc-1
 | `max_daily_trades` | 100 | 1-1000 | 일일 최대 거래 수 |
 | `take_profit_percent` | 3.0 | 0.5-10 | 익절 목표 % |
 | `stop_loss_percent` | -1.5 | -10 ~ -0.1 | 손절 한도 % |
-| `volume_multiplier` | 3.0 | 1.5-10 | 거래량 배수 |
+| `volume_multiplier` | 2.5 | 1.5-10 | 거래량 배수 (최적화: 3.0→2.5) |
 
 ---
 
@@ -222,18 +222,18 @@ curl -X POST http://localhost:8000/api/strategies/ultra-fast-scalping/stop/abc-1
 - 높은 빈도의 거래
 - 위험도 높음
 
-### 균형잡힌 (Balanced)
+### 균형잡힌 (Balanced) - ⭐ 현재 기본값
 ```json
 {
     "amount_per_trade": 50000,
     "max_daily_trades": 100,
     "take_profit_percent": 3.0,
     "stop_loss_percent": -1.5,
-    "volume_multiplier": 3.0
+    "volume_multiplier": 2.5
 }
 ```
 - 중간 수익, 중간 빈도
-- 권장 설정
+- 권장 설정 (최적화됨)
 
 ### 보수적 (Conservative)
 ```json

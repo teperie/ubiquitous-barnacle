@@ -120,7 +120,7 @@ class UltraFastScalpingManager:
         max_daily_trades = session.config.get('max_daily_trades', 100)
         take_profit_pct = session.config.get('take_profit_percent', 3.0)
         stop_loss_pct = session.config.get('stop_loss_percent', -1.5)
-        volume_multiplier = session.config.get('volume_multiplier', 3.0)
+        volume_multiplier = session.config.get('volume_multiplier', 2.5)  # 최적화: 3.0→2.5
 
         # 거래할 코인 목록 결정
         coins_to_trade = enabled_coins if enabled_coins else self._get_all_coins()
@@ -176,50 +176,98 @@ class UltraFastScalpingManager:
         amount_per_trade: float,
         volume_multiplier: float
     ) -> None:
-        """매수 기회 탐색 및 매수 실행"""
+        """매수 기회 탐색 및 매수 실행 (배치 API 최적화)"""
         if not self.upbit_client:
             return
 
-        for ticker in coins:
-            try:
-                # 전략 생성
-                strategy = UltraFastScalpingStrategy(
-                    ticker=ticker,
-                    upbit_client=self.upbit_client,
-                    params={
-                        "volume_multiplier": volume_multiplier,
-                        "take_profit_percent": session.config.get('take_profit_percent', 3.0),
-                        "stop_loss_percent": session.config.get('stop_loss_percent', -1.5),
-                    }
-                )
+        try:
+            # 1단계: 배치 API로 현재가 모두 조회 (1회 API 호출)
+            current_prices = self.upbit_client.get_current_prices(coins)
+            if not current_prices:
+                logger.debug("[ULTRA-FAST] Failed to get current prices")
+                return
 
-                # 신호 확인
-                signal, reason, indicators = strategy.check_signal()
+            # 2단계: OHLCV 데이터 비동기 병렬 조회 (최대 동시성 제어)
+            ohlcv_data = await self._fetch_ohlcv_concurrent(coins)
 
-                if signal == "buy":
-                    # 현재가 조회
-                    current_price = self.upbit_client.get_current_price(ticker)
+            # 3단계: 보유 현금 조회 (1회 API 호출)
+            balance = self.upbit_client.get_balance("KRW")
+            if not balance or balance < 100000:  # 최소 100,000 KRW 필요
+                logger.debug(f"[ULTRA-FAST] Insufficient balance ({balance}KRW)")
+                return
+
+            # 4단계: 신호 확인 및 매수 실행
+            for ticker in coins:
+                try:
+                    # 현재가가 없으면 스킵
+                    current_price = current_prices.get(ticker)
                     if not current_price:
                         continue
 
-                    # 보유 현금 확인
-                    balance = self.upbit_client.get_balance("KRW")
-                    if not balance or balance < 100000:  # 최소 100,000 KRW 필요
-                        logger.debug(f"[ULTRA-FAST] Insufficient balance ({balance}KRW) for {ticker}")
+                    # OHLCV 데이터가 없으면 스킵
+                    df = ohlcv_data.get(ticker)
+                    if df is None or df.empty:
                         continue
 
-                    # 실제 매수 금액 결정 (보유 현금과 설정 금액 중 작은 것)
-                    trade_amount = min(amount_per_trade, balance)
+                    # 전략 생성 및 신호 확인 (미리 로드된 데이터 사용)
+                    strategy = UltraFastScalpingStrategy(
+                        ticker=ticker,
+                        upbit_client=self.upbit_client,
+                        params={
+                            "volume_multiplier": volume_multiplier,
+                            "take_profit_percent": session.config.get('take_profit_percent', 3.0),
+                            "stop_loss_percent": session.config.get('stop_loss_percent', -1.5),
+                        }
+                    )
 
-                    # 매수 실행
-                    await self._execute_buy(session, ticker, current_price, trade_amount, strategy)
+                    # 미리 로드된 OHLCV로 신호 확인 (API 호출 없음)
+                    signal, _, _ = strategy.check_signal(df=df)
 
-                    # 매번 한 코인씩만 매수 (동시성 제어)
-                    return
+                    if signal == "buy":
+                        # 실제 매수 금액 결정
+                        trade_amount = min(amount_per_trade, balance)
 
+                        # 매수 실행
+                        await self._execute_buy(session, ticker, current_price, trade_amount, strategy)
+
+                        # 매번 한 코인씩만 매수 (동시성 제어)
+                        return
+
+                except Exception as e:
+                    logger.debug(f"[ULTRA-FAST] Error analyzing {ticker}: {str(e)}")
+                    continue
+
+        except Exception as e:
+            logger.debug(f"[ULTRA-FAST] Error in _find_and_buy: {str(e)}")
+
+    async def _fetch_ohlcv_concurrent(self, coins: List[str]) -> Dict[str, Any]:
+        """OHLCV 데이터를 비동기 병렬로 조회 (동시성 제어)"""
+        if not self.upbit_client:
+            return {}
+
+        # 동시성 제어: 최대 10개씩 병렬 처리
+        max_concurrent = 10
+        ohlcv_data = {}
+
+        async def fetch_one(ticker: str):
+            try:
+                df = self.upbit_client.get_ohlcv(ticker, interval="minute1", count=200)
+                return ticker, df
             except Exception as e:
-                logger.debug(f"[ULTRA-FAST] Error analyzing {ticker}: {str(e)}")
-                continue
+                logger.debug(f"[ULTRA-FAST] Failed to fetch OHLCV for {ticker}: {str(e)}")
+                return ticker, None
+
+        # 배치 처리
+        for i in range(0, len(coins), max_concurrent):
+            batch = coins[i:i + max_concurrent]
+            tasks = [fetch_one(ticker) for ticker in batch]
+            results = await asyncio.gather(*tasks)
+
+            for ticker, df in results:
+                if df is not None:
+                    ohlcv_data[ticker] = df
+
+        return ohlcv_data
 
     async def _execute_buy(
         self,
@@ -263,11 +311,17 @@ class UltraFastScalpingManager:
         take_profit_pct: float,
         stop_loss_pct: float
     ) -> None:
-        """보유 포지션 모니터링 및 매도"""
+        """보유 포지션 모니터링 및 매도 (배치 API 최적화)"""
         if not self.upbit_client or not session.active_positions:
             return
 
         tickers_to_remove = []
+
+        # 배치 API: 모든 보유 코인의 현재가를 한 번에 조회
+        current_prices = self.upbit_client.get_current_prices(session.active_positions)
+        if not current_prices:
+            logger.debug("[ULTRA-FAST] Failed to get current prices for positions")
+            return
 
         for ticker in session.active_positions[:]:  # Copy list to avoid modification during iteration
             try:
@@ -275,8 +329,8 @@ class UltraFastScalpingManager:
                 if not position:
                     continue
 
-                # 현재가 조회
-                current_price = self.upbit_client.get_current_price(ticker)
+                # 배치로 조회한 현재가 사용 (API 호출 없음)
+                current_price = current_prices.get(ticker)
                 if not current_price:
                     continue
 

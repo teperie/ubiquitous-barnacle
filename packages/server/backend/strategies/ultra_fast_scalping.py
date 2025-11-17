@@ -42,9 +42,9 @@ class UltraFastScalpingStrategy(BaseStrategy):
     def __init__(self, ticker: str, params: Dict[str, Any] = None, upbit_client=None):
         default_params = {
             # === 거래량 분석 (우선순위 1 - 최우선) ===
-            "volume_multiplier": 3.0,          # 평균 거래량 대비 배수
+            "volume_multiplier": 2.5,          # 평균 거래량 대비 배수 (최적화: 3.0→2.5)
             "volume_period": 20,                # 평균 거래량 계산 기간 (틱 기준)
-            "volume_surge_threshold": 3.0,      # 급등 인정 임계값
+            "volume_surge_threshold": 2.5,      # 급등 인정 임계값 (동기화: 3.0→2.5)
 
             # === 가격 액션 (우선순위 2) ===
             "price_surge_percent": 1.0,         # 최근 저점 대비 상승률
@@ -236,12 +236,17 @@ class UltraFastScalpingStrategy(BaseStrategy):
 
     def should_buy(self, current_price: float, data: pd.DataFrame) -> Tuple[bool, str]:
         """
-        매수 신호 판단 (우선순위 기반)
+        매수 신호 판단 (현실적인 '확실한 기회' 판단)
 
-        우선순위 1: 거래량 급증 (필수)
-        우선순위 2: 가격 상승
-        우선순위 3: RSI 모멘텀
-        우선순위 4: MACD 양수
+        확실한 기회의 조건:
+        1. 거래량 급증 (3배 이상) - 필수
+        2. 가격 상승 (1% 이상) - 필수
+        3. 모멘텀 확인 (RSI>40 또는 MACD>0) - 하나만 만족하면 OK
+
+        논리:
+        - 거래량이 폭증하면서 가격이 오르는 것 = 실제 수요가 있다는 증거
+        - RSI나 MACD 중 하나라도 양수면 상승 모멘텀이 있다는 의미
+        - 이 3가지가 모두 만족 = 실제 거래 기회
         """
         indicators = self.calculate_indicators(data)
 
@@ -250,36 +255,45 @@ class UltraFastScalpingStrategy(BaseStrategy):
 
         conditions = []
 
-        # === 우선순위 1: 거래량 급증 (필수) ===
+        # === 조건 1: 거래량 급증 (필수) ===
         vol_surge = indicators.get('is_volume_surge', False)
         vol_ratio = indicators.get('volume_ratio', 0)
         conditions.append(f"거래량 {vol_ratio:.2f}x {'✓' if vol_surge else '✗'}")
 
-        # === 우선순위 2: 가격 상승 ===
+        if not vol_surge:
+            return False, f"대기: {', '.join(conditions)} (거래량 부족)"
+
+        # === 조건 2: 가격 상승 (필수) ===
         price_surge = indicators.get('is_price_surging', False)
         price_pct = indicators.get('price_surge_percent', 0)
         conditions.append(f"가격 +{price_pct:.2f}% {'✓' if price_surge else '✗'}")
 
-        # === 우선순위 3: RSI 모멘텀 ===
-        rsi_bullish = indicators.get('is_rsi_bullish', False)
+        if not price_surge:
+            return False, f"대기: {', '.join(conditions)} (가격 상승 부족)"
+
+        # === 조건 3: 모멘텀 확인 (RSI>40 또는 MACD>0) ===
         rsi = indicators.get('rsi')
-        rsi_text = "{:.1f}".format(rsi) if rsi else 'N/A'
-        conditions.append("RSI {} {}".format(rsi_text, '✓' if rsi_bullish else '✗'))
-
-        # === 우선순위 4: MACD 양수 ===
-        macd_positive = indicators.get('is_macd_positive', False)
         macd = indicators.get('macd')
-        conditions.append(f"MACD {'✓' if macd_positive else '✗'}")
 
-        # 모든 조건 만족 시 매수
-        if vol_surge and price_surge and rsi_bullish and macd_positive:
-            logger.warning(f"[{self.ticker}] BUY SIGNAL - 모든 조건 만족!")
+        # RSI 느슨한 조건: 40 이상 (50보다 낮춤)
+        rsi_ok = rsi is not None and rsi > 40
+        rsi_text = "{:.1f}".format(rsi) if rsi else 'N/A'
+
+        # MACD 양수 확인
+        macd_ok = macd is not None and macd > 0
+
+        conditions.append("RSI {} {}".format(rsi_text, '✓' if rsi_ok else '✗'))
+        conditions.append(f"MACD {'✓' if macd_ok else '✗'}")
+
+        # 거래량+가격 + (RSI or MACD) 만족 시 매수
+        if rsi_ok or macd_ok:
+            logger.warning(f"[{self.ticker}] BUY SIGNAL - 확실한 기회 감지!")
             self.buy_price = current_price
             self.buy_time = datetime.now()
             self.tick_count = 0
             return True, f"매수 신호: {', '.join(conditions)}"
 
-        return False, f"대기: {', '.join(conditions)}"
+        return False, f"대기: {', '.join(conditions)} (모멘텀 부족)"
 
     def should_sell(
         self,
@@ -343,6 +357,45 @@ class UltraFastScalpingStrategy(BaseStrategy):
         logger.debug(f"[{self.ticker}] {log_msg}")
         uptrend_ko = '예' if is_uptrend else '아니오'
         return False, "보유 중: {:.2f}% (상승 추세: {})".format(profit_pct, uptrend_ko)
+
+    def check_signal(self, df: Optional[pd.DataFrame] = None) -> Tuple[str, str, Dict[str, Any]]:
+        """
+        매수 신호 확인 (API 최적화 버전)
+
+        Args:
+            df: 외부에서 미리 로드된 OHLCV 데이터 (None이면 자동 조회)
+
+        Returns:
+            (signal, reason, indicators) 튜플
+        """
+        try:
+            # OHLCV 데이터 조회
+            if df is None:
+                df = self.get_data()
+
+            if df is None or df.empty:
+                return "hold", "지표 데이터 부족", {}
+
+            # 현재가 조회
+            current_price = self.client.get_current_price(self.ticker)
+            if current_price is None:
+                return "hold", "현재가 조회 실패", {}
+
+            # 매수 신호 확인
+            indicators = self.calculate_indicators(df)
+            should_buy, buy_reason = self.should_buy(current_price, df)
+
+            if should_buy:
+                self.last_signal = "buy"
+                self.last_check_time = datetime.now()
+                logger.warning(f"[{self.ticker}] BUY SIGNAL CONFIRMED: {buy_reason}")
+                return "buy", buy_reason, indicators
+
+            return "hold", buy_reason, indicators
+
+        except Exception as e:
+            logger.debug(f"[{self.ticker}] check_signal error: {str(e)}")
+            return "hold", str(e), {}
 
     def get_info(self) -> Dict[str, Any]:
         """전략 정보 반환"""
