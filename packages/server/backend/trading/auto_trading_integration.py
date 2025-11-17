@@ -14,7 +14,6 @@ from backend.trading.trade_analytics import TradeAnalytics, get_trade_analytics
 from backend.database.auto_trading_repository import AutoTradingRepository
 from backend.api.upbit_websocket import UpbitWebSocketClient
 from backend.api.upbit_client import UpbitClient
-from backend.trading.order_executor import OrderExecutor
 from backend.trading.exit_controller import ExitController
 from backend.strategies.automated_pattern_detector import PatternDetector, get_pattern_detector
 from backend.strategies.forbidden_pattern_filter import ForbiddenPatternFilter
@@ -80,25 +79,21 @@ class AutomatedTradingSystem:
             )
             self.forbidden_filter = ForbiddenPatternFilter()
 
-            # Initialize order execution and exit control
-            order_executor = OrderExecutor(self.api_client)
-            self.exit_controller = ExitController(
-                order_executor=order_executor,
-                api_client=self.api_client,
-                position_size_pct=position_size_pct,
-                take_profit_pct=take_profit_pct,
-                stop_loss_pct=stop_loss_pct,
-                max_holding_seconds=max_holding_seconds,
+            # Initialize trader first
+            self.trader = WebSocketAutomatedTrader(
+                ws_client=self.ws_client,
+                upbit_api_client=self.api_client,
             )
 
-            # Initialize trader
-            self.trader = WebSocketAutomatedTrader(
-                api_client=self.api_client,
-                order_executor=order_executor,
-                exit_controller=self.exit_controller,
-                max_entries_per_coin=max_entries_per_coin,
-                position_size_pct=position_size_pct,
-                enabled_coins=enabled_coins,
+            # Set trader configuration
+            self.trader.config["max_entries_per_coin"] = max_entries_per_coin
+            self.trader.config["position_size_pct"] = position_size_pct
+            self.trader.enabled_coins = enabled_coins
+
+            # Initialize exit controller with trader reference
+            self.exit_controller = ExitController(
+                trader=self.trader,
+                ws_client=self.ws_client,
             )
 
             # Initialize orchestrator
