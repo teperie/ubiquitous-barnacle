@@ -110,3 +110,21 @@ def get_db() -> Session:
         yield session
     finally:
         session.close()
+
+
+# ============================================================================
+# Export for direct usage
+# ============================================================================
+
+def _get_default_db() -> Database:
+    """Get the default database instance"""
+    return get_database()
+
+
+# Create default database instance
+_default_db = _get_default_db()
+
+# Export engine and SessionLocal for direct usage
+engine = _default_db.engine
+SessionLocal = _default_db.SessionLocal
+Base = Base
