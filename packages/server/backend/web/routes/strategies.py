@@ -482,3 +482,112 @@ async def stop_ultra_fast_scalping(session_id: str):
     except Exception as e:
         logger.error(f"Error stopping ultra fast scalping: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/ultra-fast-scalping/positions/{session_id}")
+async def get_ultra_fast_positions(session_id: str):
+    """극고속 스켈핑 현재 보유 포지션 조회"""
+    try:
+        from backend.strategies.ultra_fast_scalping_manager import get_ultra_fast_manager
+        from backend.database.database import get_db
+        from backend.database.models import UltraFastPosition
+
+        manager = get_ultra_fast_manager()
+        session = await manager.get_session(session_id)
+
+        if session is None:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+        # 데이터베이스에서 활성 포지션 조회
+        db = next(get_db())
+        positions = db.query(UltraFastPosition).filter(
+            UltraFastPosition.session_id == session_id,
+            UltraFastPosition.is_active == True
+        ).all()
+
+        active_positions = []
+        total_profit_krw = 0
+        total_profit_pct = 0
+        average_profit_pct = 0
+
+        for pos in positions:
+            active_positions.append({
+                "ticker": pos.ticker,
+                "buy_price": pos.buy_price,
+                "buy_amount": pos.buy_amount,
+                "buy_time": pos.buy_time.isoformat(),
+                "current_price": pos.current_price,
+                "profit_krw": pos.profit_krw,
+                "profit_pct": pos.profit_pct,
+                "partial_sells": pos.partial_sells,
+                "remaining_ratio": 1.0 - pos.total_sold_ratio
+            })
+            total_profit_krw += pos.profit_krw or 0
+            total_profit_pct += pos.profit_pct or 0
+
+        if active_positions:
+            average_profit_pct = total_profit_pct / len(active_positions)
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "status": session.status.value,
+            "active_positions": active_positions,
+            "summary": {
+                "total_positions": len(active_positions),
+                "total_invested": sum(pos["buy_amount"] for pos in active_positions),
+                "total_profit_krw": total_profit_krw,
+                "total_profit_pct": total_profit_pct,
+                "average_profit_pct": average_profit_pct
+            }
+        }
+
+    except Exception as e:
+        logger.error(f"Error getting ultra fast scalping positions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/ultra-fast-scalping/history/{session_id}")
+async def get_ultra_fast_history(session_id: str, limit: int = 50):
+    """극고속 스켈핑 거래 이력 조회 (완료된 포지션)"""
+    try:
+        from backend.database.database import get_db
+        from backend.database.models import UltraFastPosition
+
+        db = next(get_db())
+        completed_positions = db.query(UltraFastPosition).filter(
+            UltraFastPosition.session_id == session_id,
+            UltraFastPosition.is_active == False
+        ).order_by(UltraFastPosition.sell_time.desc()).limit(limit).all()
+
+        history = []
+        total_profit = 0
+
+        for pos in completed_positions:
+            profit_krw = pos.profit_krw or 0
+            history.append({
+                "ticker": pos.ticker,
+                "buy_price": pos.buy_price,
+                "buy_amount": pos.buy_amount,
+                "buy_time": pos.buy_time.isoformat(),
+                "sell_price": pos.sell_price,
+                "sell_time": pos.sell_time.isoformat() if pos.sell_time else None,
+                "sell_reason": pos.sell_reason,
+                "profit_krw": profit_krw,
+                "profit_pct": pos.profit_pct,
+                "partial_sells": pos.partial_sells,
+                "duration_minutes": (pos.sell_time - pos.buy_time).total_seconds() / 60 if pos.sell_time else 0
+            })
+            total_profit += profit_krw
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "completed_trades": len(history),
+            "total_profit": total_profit,
+            "history": history
+        }
+
+    except Exception as e:
+        logger.error(f"Error getting ultra fast scalping history: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

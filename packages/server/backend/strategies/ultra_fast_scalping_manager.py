@@ -16,6 +16,8 @@ from uuid import uuid4
 from backend.utils.logger import get_logger
 from backend.strategies.ultra_fast_scalping import UltraFastScalpingStrategy
 from backend.api.upbit_client import get_upbit_client
+from backend.database.database import get_db
+from backend.database.models import UltraFastPosition
 
 logger = get_logger(__name__)
 
@@ -132,6 +134,14 @@ class UltraFastScalpingManager:
         current_balance = self.upbit_client.get_balance("KRW")
         min_required = amount_per_trade * 0.5
         logger.info(f"[ULTRA-FAST-{session.id}] Balance: {current_balance:,.0f} KRW (min required: {min_required:,.0f} KRW)")
+
+        # 이전 세션의 활성 포지션 복구
+        restored_positions = await self._restore_positions(session.id)
+        async with self.lock:
+            for ticker, position_data in restored_positions.items():
+                session.active_positions.append(ticker)
+                session.position_details[ticker] = position_data
+                logger.info(f"[ULTRA-FAST-{session.id}] Restored position: {ticker} (buy_price: {position_data['buy_price']:,.0f})")
 
         cycle_count = 0
 
@@ -310,6 +320,9 @@ class UltraFastScalpingManager:
 
             logger.info(f"[BUY] {ticker} | {amount:,.0f}KRW @ {price:,.0f}KRW | 거래 #{session.total_trades}")
 
+            # 포지션을 데이터베이스에 저장
+            await self._save_position(session.id, ticker, session.position_details[ticker])
+
         except Exception as e:
             logger.error(f"[ULTRA-FAST] Error buying {ticker}: {str(e)}")
 
@@ -365,6 +378,10 @@ class UltraFastScalpingManager:
                     if should_sell:
                         # 매도 실행 (부분 또는 전량)
                         await self._execute_sell(ticker, current_price, position, profit_pct, reason, sell_qty_ratio)
+
+                        # 매도 정보를 데이터베이스에 저장
+                        await self._update_position_sell(session.id, ticker, position, reason)
+
                         # 전량 매도 시만 포지션 제거, 부분 매도는 계속 모니터링
                         if sell_qty_ratio >= 1.0:
                             tickers_to_remove.append(ticker)
@@ -460,6 +477,102 @@ class UltraFastScalpingManager:
             logger.error(f"Error getting coin list: {str(e)}")
 
         return []
+
+    async def _save_position(self, session_id: str, ticker: str, position: Dict) -> None:
+        """포지션을 데이터베이스에 저장"""
+        try:
+            db = next(get_db())
+
+            current_price = position.get('current_price', position.get('buy_price', 0))
+            profit_pct = position.get('profit_pct', 0)
+            profit_krw = position.get('amount', 0) * (profit_pct / 100) if profit_pct else 0
+
+            # 기존 포지션 조회
+            existing = db.query(UltraFastPosition).filter(
+                UltraFastPosition.session_id == session_id,
+                UltraFastPosition.ticker == ticker,
+                UltraFastPosition.is_active == True
+            ).first()
+
+            if existing:
+                # 업데이트
+                existing.current_price = current_price
+                existing.profit_pct = profit_pct
+                existing.profit_krw = profit_krw
+                existing.partial_sells = position.get('partial_sells', 0)
+                existing.total_sold_ratio = position.get('total_sold_ratio', 0.0)
+                existing.updated_at = datetime.now()
+            else:
+                # 새로 생성
+                db_position = UltraFastPosition(
+                    session_id=session_id,
+                    ticker=ticker,
+                    buy_price=position.get('buy_price', 0),
+                    buy_amount=position.get('amount', 0),
+                    buy_time=datetime.fromisoformat(position.get('buy_time', datetime.now().isoformat())),
+                    current_price=current_price,
+                    profit_pct=profit_pct,
+                    profit_krw=profit_krw,
+                    partial_sells=position.get('partial_sells', 0),
+                    is_active=True
+                )
+                db.add(db_position)
+
+            db.commit()
+        except Exception as e:
+            logger.error(f"[ULTRA-FAST] Error saving position {ticker}: {str(e)}")
+
+    async def _update_position_sell(self, session_id: str, ticker: str, position: Dict, reason: str) -> None:
+        """포지션 매도 정보 업데이트"""
+        try:
+            db = next(get_db())
+
+            db_position = db.query(UltraFastPosition).filter(
+                UltraFastPosition.session_id == session_id,
+                UltraFastPosition.ticker == ticker,
+                UltraFastPosition.is_active == True
+            ).first()
+
+            if db_position:
+                db_position.sell_price = position.get('sell_price', 0)
+                db_position.sell_time = datetime.fromisoformat(position.get('sell_time', datetime.now().isoformat()))
+                db_position.sell_reason = reason
+                db_position.is_active = False
+                db_position.updated_at = datetime.now()
+                db.commit()
+                logger.info(f"[ULTRA-FAST] Position saved: {ticker} - {reason}")
+        except Exception as e:
+            logger.error(f"[ULTRA-FAST] Error updating sell position {ticker}: {str(e)}")
+
+    async def _restore_positions(self, session_id: str) -> Dict[str, Dict]:
+        """이전 세션의 활성 포지션 복구"""
+        try:
+            db = next(get_db())
+
+            # 활성 포지션만 복구
+            positions = db.query(UltraFastPosition).filter(
+                UltraFastPosition.session_id == session_id,
+                UltraFastPosition.is_active == True
+            ).all()
+
+            restored = {}
+            for pos in positions:
+                restored[pos.ticker] = {
+                    'buy_price': pos.buy_price,
+                    'amount': pos.buy_amount,
+                    'buy_time': pos.buy_time.isoformat(),
+                    'current_price': pos.current_price,
+                    'profit_pct': pos.profit_pct,
+                    'partial_sells': pos.partial_sells,
+                    'total_sold_ratio': pos.total_sold_ratio,
+                    'strategy': None  # 새 세션에서 재생성
+                }
+
+            logger.info(f"[ULTRA-FAST] Restored {len(restored)} positions for session {session_id}")
+            return restored
+        except Exception as e:
+            logger.error(f"[ULTRA-FAST] Error restoring positions: {str(e)}")
+            return {}
 
 
 # 글로벌 매니저 인스턴스

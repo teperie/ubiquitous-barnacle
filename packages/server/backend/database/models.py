@@ -96,6 +96,42 @@ class PortfolioSnapshot(Base):
         return f"<PortfolioSnapshot {self.total_value} KRW at {self.created_at}>"
 
 
+class UltraFastPosition(Base):
+    """Ultra Fast Scalping active position"""
+    __tablename__ = "ultra_fast_positions"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    session_id = Column(String(50), nullable=False, index=True)
+    ticker = Column(String(20), nullable=False, index=True)
+    buy_price = Column(Float, nullable=False)
+    buy_amount = Column(Float, nullable=False)  # KRW amount
+    buy_time = Column(DateTime, nullable=False)
+
+    # 현재 상태
+    current_price = Column(Float, nullable=True)
+    profit_pct = Column(Float, nullable=True)
+    profit_krw = Column(Float, nullable=True)
+
+    # 부분 매도 정보
+    partial_sells = Column(Integer, default=0)  # 부분 매도 횟수
+    total_sold_ratio = Column(Float, default=0.0)  # 총 매도 비율 (0.0 ~ 1.0)
+
+    # 마지막 매도 정보
+    sell_price = Column(Float, nullable=True)
+    sell_time = Column(DateTime, nullable=True)
+    sell_reason = Column(String(200), nullable=True)
+
+    # 상태
+    is_active = Column(Boolean, default=True, index=True)  # True: 보유중, False: 매도완료
+
+    # 메타데이터
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f"<UltraFastPosition {self.ticker} session={self.session_id} active={self.is_active}>"
+
+
 class BacktestResult(Base):
     """Backtest result"""
     __tablename__ = "backtest_results"
