@@ -25,11 +25,15 @@ class UpbitClient:
         self.secret_key = secret_key or settings.upbit_secret_key
 
         if self.access_key and self.secret_key:
-            self.upbit = pyupbit.Upbit(self.access_key, self.secret_key)
-            logger.info("Upbit client initialized with credentials")
+            try:
+                self.upbit = pyupbit.Upbit(self.access_key, self.secret_key)
+                logger.info("Upbit client initialized with credentials")
+            except Exception as e:
+                logger.error(f"Failed to initialize Upbit client: {e}", exc_info=True)
+                self.upbit = None
         else:
             self.upbit = None
-            logger.warning("Upbit client initialized without credentials (read-only mode)")
+            logger.error(f"Missing credentials: access_key={bool(self.access_key)}, secret_key={bool(self.secret_key)}")
 
     # Market Data Methods
 
@@ -37,17 +41,27 @@ class UpbitClient:
         """Get current price for a ticker"""
         try:
             price = pyupbit.get_current_price(ticker)
-            return float(price) if price else None
+            if price and price > 0:
+                return float(price)
+            return None
         except Exception as e:
-            logger.error(f"Error getting current price for {ticker}: {e}")
+            # Suppress individual error logs for unsupported coins
             return None
 
     def get_current_prices(self, tickers: List[str]) -> Dict[str, float]:
-        """Get current prices for multiple tickers"""
+        """
+        Get current prices for multiple tickers in a single API call
+
+        Args:
+            tickers: List of ticker symbols (e.g., ['KRW-BTC', 'KRW-ETH'])
+
+        Returns:
+            Dictionary mapping ticker to price (filters out None/0 prices)
+        """
         try:
             prices = pyupbit.get_current_price(tickers)
             if isinstance(prices, dict):
-                return {k: float(v) for k, v in prices.items() if v is not None}
+                return {k: float(v) for k, v in prices.items() if v is not None and v > 0}
             return {}
         except Exception as e:
             logger.error(f"Error getting current prices: {e}")
@@ -88,11 +102,40 @@ class UpbitClient:
             logger.error(f"Error getting orderbook for {ticker}: {e}")
             return None
 
-    def get_tickers(self, fiat: str = "KRW") -> List[str]:
-        """Get all available tickers for a fiat currency"""
+    def get_tickers(self, fiat: str = "KRW", use_cache: bool = True) -> List[str]:
+        """
+        Get all available tickers for a fiat currency (filtered for active trading)
+
+        Uses caching to avoid repeated filtering on subsequent calls.
+        Only filters on first call, then returns cached list.
+
+        Args:
+            fiat: Fiat currency (default: KRW)
+            use_cache: Use cached tickers if available (default: True)
+
+        Returns:
+            List of tradeable ticker symbols
+        """
+        # Use cached tickers if available
+        if use_cache and hasattr(self, '_cached_tickers'):
+            return self._cached_tickers
+
         try:
             tickers = pyupbit.get_tickers(fiat=fiat)
-            return tickers or []
+            if not tickers:
+                return []
+
+            # Batch get all prices and filter only tradeable coins
+            prices = self.get_current_prices(tickers)
+            valid_tickers = list(prices.keys())
+
+            # Cache the result
+            self._cached_tickers = valid_tickers
+
+            if len(valid_tickers) < len(tickers):
+                logger.info(f"Loaded {len(valid_tickers)} tradeable coins (filtered {len(tickers) - len(valid_tickers)} inactive)")
+
+            return valid_tickers
         except Exception as e:
             logger.error(f"Error getting tickers: {e}")
             return []
@@ -165,15 +208,22 @@ class UpbitClient:
             Order response or None
         """
         if not self.upbit:
-            logger.error("Upbit client not initialized with credentials")
+            logger.error(f"[BUY] Cannot place order for {ticker}: Upbit client not initialized (missing credentials)")
             return None
 
         try:
+            logger.debug(f"[BUY] Placing market buy order: {ticker}, {price:,.0f} KRW")
             result = self.upbit.buy_market_order(ticker, price)
-            logger.info(f"Market buy order placed: {ticker}, {price} KRW")
-            return result
+
+            if result:
+                logger.info(f"[BUY] Order placed successfully: {ticker}")
+                return result
+            else:
+                logger.error(f"[BUY] Order failed for {ticker}: API returned None")
+                return None
+
         except Exception as e:
-            logger.error(f"Error placing market buy order for {ticker}: {e}")
+            logger.error(f"[BUY] Exception for {ticker}: {e}", exc_info=True)
             return None
 
     def sell_market_order(self, ticker: str, volume: float) -> Optional[Dict[str, Any]]:
@@ -188,15 +238,22 @@ class UpbitClient:
             Order response or None
         """
         if not self.upbit:
-            logger.error("Upbit client not initialized with credentials")
+            logger.error(f"[SELL] Cannot place order for {ticker}: Upbit client not initialized (missing credentials)")
             return None
 
         try:
+            logger.debug(f"[SELL] Placing market sell order: {ticker}, {volume} units")
             result = self.upbit.sell_market_order(ticker, volume)
-            logger.info(f"Market sell order placed: {ticker}, {volume} volume")
-            return result
+
+            if result:
+                logger.info(f"[SELL] Order placed successfully: {ticker}")
+                return result
+            else:
+                logger.error(f"[SELL] Order failed for {ticker}: API returned None")
+                return None
+
         except Exception as e:
-            logger.error(f"Error placing market sell order for {ticker}: {e}")
+            logger.error(f"[SELL] Exception for {ticker}: {e}", exc_info=True)
             return None
 
     def buy_limit_order(self, ticker: str, price: float, volume: float) -> Optional[Dict[str, Any]]:

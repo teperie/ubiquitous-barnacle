@@ -190,3 +190,78 @@ class SystemConfig(Base):
 
     def __repr__(self):
         return f"<SystemConfig {self.key}={self.value}>"
+
+
+class WebsocketTickData(Base):
+    """WebSocket raw tick data (for real-time analysis)"""
+    __tablename__ = "websocket_tick_data"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    ticker = Column(String(20), nullable=False, index=True)
+    trade_price = Column(Float, nullable=False)
+    trade_volume = Column(Float, nullable=False)
+    ask_bid = Column(String(5), nullable=False)  # 'ASK' or 'BID'
+    sequential_id = Column(Integer, nullable=False)
+    timestamp = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f"<WebsocketTickData {self.ticker} {self.trade_price} @{self.timestamp}>"
+
+
+class WebsocketAggregatedTick(Base):
+    """5-second aggregated tick data"""
+    __tablename__ = "websocket_aggregated_ticks"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    ticker = Column(String(20), nullable=False, index=True)
+    open_price = Column(Float, nullable=False)
+    high_price = Column(Float, nullable=False)
+    low_price = Column(Float, nullable=False)
+    close_price = Column(Float, nullable=False)
+    volume = Column(Float, nullable=False)
+    trade_count = Column(Integer, nullable=False)
+    buy_volume = Column(Float, nullable=False)
+    sell_volume = Column(Float, nullable=False)
+    fill_ratio = Column(Float, nullable=False)  # 매수 비율
+    timestamp = Column(DateTime, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f"<WebsocketAggregatedTick {self.ticker} {self.close_price} @{self.timestamp}>"
+
+
+class WebsocketTrade(Base):
+    """WebSocket-based ultra-fast scalping trades"""
+    __tablename__ = "websocket_trades"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    session_id = Column(String(50), nullable=False, index=True)
+    ticker = Column(String(20), nullable=False, index=True)
+    entry_pattern = Column(String(20), nullable=False)  # Pattern A, B, C
+    entry_price = Column(Float, nullable=False)
+    entry_amount = Column(Float, nullable=False)  # KRW
+    entry_time = Column(DateTime, nullable=False)
+
+    # 매도 정보
+    exit_price = Column(Float, nullable=True)
+    exit_time = Column(DateTime, nullable=True)
+    exit_reason = Column(String(200), nullable=True)
+
+    # 수익/손실
+    profit_krw = Column(Float, nullable=True)
+    profit_pct = Column(Float, nullable=True)
+
+    # 포지션 정보
+    stop_loss = Column(Float, nullable=False)
+    take_profit = Column(Float, nullable=False)
+    holding_seconds = Column(Integer, nullable=True)
+    max_holding_seconds = Column(Integer, nullable=False)
+
+    # 상태
+    is_active = Column(Boolean, default=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f"<WebsocketTrade {self.ticker} {self.entry_pattern} session={self.session_id}>"

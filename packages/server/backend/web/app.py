@@ -45,7 +45,7 @@ def create_app() -> FastAPI:
         logger.warning(f"DI Container initialization warning: {e}")
 
     # Import and include routers
-    from backend.web.routes import market, trading, strategies, portfolio, backtest, notifications
+    from backend.web.routes import market, trading, strategies, portfolio, backtest, notifications, websocket_trading
     from src.interfaces.http.controllers import auto_trading_controller
 
     app.include_router(market.router, prefix="/api/market", tags=["market"])
@@ -55,6 +55,7 @@ def create_app() -> FastAPI:
     app.include_router(backtest.router, prefix="/api/backtest", tags=["backtest"])
     app.include_router(notifications.router, prefix="/api/notifications", tags=["notifications"])
     app.include_router(auto_trading_controller.router, prefix="/api/auto-trading", tags=["auto-trading"])
+    app.include_router(websocket_trading.router)
 
     @app.get("/")
     async def root():

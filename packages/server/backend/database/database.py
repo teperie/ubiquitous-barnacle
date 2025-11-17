@@ -9,6 +9,9 @@ from backend.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# Database URL for initialization scripts
+DATABASE_URL = "sqlite:///./trading_bot.db"
+
 
 class Database:
     """Database connection manager"""
@@ -84,6 +87,22 @@ def get_db_session() -> Session:
         @app.get("/items")
         def read_items(db: Session = Depends(get_db_session)):
             ...
+    """
+    db = get_database()
+    session = db.get_session()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+def get_db() -> Session:
+    """
+    Get database session (alias for compatibility)
+
+    Usage:
+        db = next(get_db())
+        ...
     """
     db = get_database()
     session = db.get_session()

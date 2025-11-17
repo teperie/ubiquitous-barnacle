@@ -132,8 +132,7 @@ class UltraFastScalpingManager:
 
         # 현재 잔고 확인
         current_balance = self.upbit_client.get_balance("KRW")
-        min_required = amount_per_trade * 0.5
-        logger.info(f"[ULTRA-FAST-{session.id}] Balance: {current_balance:,.0f} KRW (min required: {min_required:,.0f} KRW)")
+        logger.info(f"[ULTRA-FAST-{session.id}] Balance: {current_balance:,.0f} KRW")
 
         # 이전 세션의 활성 포지션 복구
         restored_positions = await self._restore_positions(session.id)
@@ -163,14 +162,13 @@ class UltraFastScalpingManager:
                             volume_multiplier
                         )
 
-                    # 초단위 거래를 위해 짧은 대기
-                    await asyncio.sleep(1)  # 1초 대기
+                    # 1초마다 반복 (1 tick = 1 second)
+                    await asyncio.sleep(1)
 
                 except asyncio.CancelledError:
                     logger.info(f"[ULTRA-FAST] Session {session.id} cancelled")
                     break
                 except Exception as e:
-                    logger.debug(f"[ULTRA-FAST] Cycle error: {str(e)}")
                     session.error_count += 1
                     session.error_message = str(e)
                     if session.error_count > 10:
@@ -199,7 +197,6 @@ class UltraFastScalpingManager:
             # 1단계: 배치 API로 현재가 모두 조회 (1회 API 호출)
             current_prices = self.upbit_client.get_current_prices(coins)
             if not current_prices:
-                logger.debug("[ULTRA-FAST] Failed to get current prices")
                 return
 
             # 2단계: OHLCV 데이터 비동기 병렬 조회 (최대 동시성 제어)
@@ -208,10 +205,8 @@ class UltraFastScalpingManager:
             # 3단계: 보유 현금 조회 (1회 API 호출)
             balance = self.upbit_client.get_balance("KRW")
 
-            # 최소 필요 금액: amount_per_trade의 50% 이상 (유연한 기준)
-            min_balance = amount_per_trade * 0.5
-            if not balance or balance < min_balance:
-                logger.debug(f"[ULTRA-FAST] Insufficient balance ({balance}KRW < {min_balance}KRW required)")
+            # 잔고가 없으면 거래 스킵
+            if not balance or balance <= 0:
                 return
 
             # 4단계: 신호 확인 및 매수 실행
@@ -252,11 +247,10 @@ class UltraFastScalpingManager:
                         return
 
                 except Exception as e:
-                    logger.debug(f"[ULTRA-FAST] Error analyzing {ticker}: {str(e)}")
                     continue
 
         except Exception as e:
-            logger.debug(f"[ULTRA-FAST] Error in _find_and_buy: {str(e)}")
+            logger.error(f"[ULTRA-FAST] Error in _find_and_buy: {str(e)}")
 
     async def _fetch_ohlcv_concurrent(self, coins: List[str]) -> Dict[str, Any]:
         """OHLCV 데이터를 비동기 병렬로 조회 (동시성 제어)"""
@@ -271,8 +265,7 @@ class UltraFastScalpingManager:
             try:
                 df = self.upbit_client.get_ohlcv(ticker, interval="minute1", count=200)
                 return ticker, df
-            except Exception as e:
-                logger.debug(f"[ULTRA-FAST] Failed to fetch OHLCV for {ticker}: {str(e)}")
+            except Exception:
                 return ticker, None
 
         # 배치 처리
@@ -301,27 +294,34 @@ class UltraFastScalpingManager:
 
         try:
             # 매수 주문
-            order = self.upbit_client.buy_market(ticker, amount)
+            order = self.upbit_client.buy_market_order(ticker, amount)
             if not order:
-                logger.debug(f"[ULTRA-FAST] Failed to buy {ticker}")
+                logger.error(f"[ULTRA-FAST] Failed to buy {ticker}")
                 return
 
             # 포지션 정보 저장
+            position_data = {
+                "buy_price": price,
+                "amount": amount,
+                "buy_time": datetime.now().isoformat(),
+                "strategy": strategy  # 메모리에만 저장 (DB 저장용 X)
+            }
+
             async with self.lock:
                 session.active_positions.append(ticker)
-                session.position_details[ticker] = {
-                    "buy_price": price,
-                    "amount": amount,
-                    "buy_time": datetime.now().isoformat(),
-                    "strategy": strategy
-                }
+                session.position_details[ticker] = position_data
                 session.daily_trades += 1
                 session.total_trades += 1
 
             logger.info(f"[BUY] {ticker} | {amount:,.0f}KRW @ {price:,.0f}KRW | 거래 #{session.total_trades}")
 
-            # 포지션을 데이터베이스에 저장
-            await self._save_position(session.id, ticker, session.position_details[ticker])
+            # 포지션을 데이터베이스에 저장 (strategy 제외)
+            db_position_data = {
+                "buy_price": price,
+                "amount": amount,
+                "buy_time": datetime.now().isoformat()
+            }
+            await self._save_position(session.id, ticker, db_position_data)
 
         except Exception as e:
             logger.error(f"[ULTRA-FAST] Error buying {ticker}: {str(e)}")
@@ -341,7 +341,6 @@ class UltraFastScalpingManager:
         # 배치 API: 모든 보유 코인의 현재가를 한 번에 조회
         current_prices = self.upbit_client.get_current_prices(session.active_positions)
         if not current_prices:
-            logger.debug("[ULTRA-FAST] Failed to get current prices for positions")
             return
 
         for ticker in session.active_positions[:]:  # Copy list to avoid modification during iteration
@@ -365,7 +364,6 @@ class UltraFastScalpingManager:
                     df = self.upbit_client.get_ohlcv(ticker, interval="minute1", count=200)
 
                     if df is None or df.empty:
-                        logger.debug(f"[ULTRA-FAST] Failed to get OHLCV for {ticker} - skipping sell check")
                         continue
 
                     # 매도 판단 (손절, 익절, 상승추세 보류)
@@ -387,8 +385,8 @@ class UltraFastScalpingManager:
                             tickers_to_remove.append(ticker)
                         logger.info(f"[SELL] {ticker} | {profit_pct:+.2f}% | {reason}")
 
-            except Exception as e:
-                logger.debug(f"[ULTRA-FAST] Error monitoring {ticker}: {str(e)}")
+            except Exception:
+                pass
 
         # 매도된 코인 제거
         async with self.lock:
@@ -426,38 +424,41 @@ class UltraFastScalpingManager:
 
         try:
             # 해당 코인의 보유량 조회
-            holdings = self.upbit_client.get_balance(ticker)
-            if holdings and holdings > 0:
-                # 실제 매도량 계산 (비율에 따라)
-                sell_amount = holdings * sell_qty_ratio
+            holdings = self.upbit_client.get_amount(ticker)
 
-                # 소수 자리 처리 (최소 거래 단위 고려)
-                sell_amount = round(sell_amount, 8)
+            if not holdings or holdings <= 0:
+                return
 
-                if sell_amount <= 0:
-                    return
+            # 실제 매도량 계산 (비율에 따라)
+            sell_amount = holdings * sell_qty_ratio
 
-                # 매도 주문
-                order = self.upbit_client.sell_market(ticker, sell_amount)
-                if order:
-                    # 수익/손실 계산 및 기록
-                    buy_amount = position.get('amount', 0)
-                    profit = buy_amount * profit_pct / 100
+            # 소수 자리 처리 (최소 거래 단위 고려)
+            sell_amount = round(sell_amount, 8)
 
-                    async with self.lock:
-                        # 부분 매도인 경우 기존 수익에 추가
-                        if sell_qty_ratio < 1.0:
-                            existing_profit = position.get('profit', 0)
-                            position['profit'] = existing_profit + profit
-                            position['partial_sells'] = position.get('partial_sells', 0) + 1
-                            logger.info(f"[ULTRA-FAST] {ticker}: {sell_qty_ratio*100:.0f}% partial sell (profit: {profit:,.0f}KRW)")
-                        else:
-                            position['profit'] = profit
-                            logger.info(f"[ULTRA-FAST] {ticker}: full sell (profit: {profit:,.0f}KRW)")
+            if sell_amount <= 0:
+                return
 
-                        position['sell_price'] = price
-                        position['sell_time'] = datetime.now().isoformat()
-                        position['sell_ratio'] = sell_qty_ratio
+            # 매도 주문
+            order = self.upbit_client.sell_market_order(ticker, sell_amount)
+            if order:
+                # 수익/손실 계산 및 기록
+                buy_amount = position.get('amount', 0)
+                profit = buy_amount * profit_pct / 100
+
+                async with self.lock:
+                    # 부분 매도인 경우 기존 수익에 추가
+                    if sell_qty_ratio < 1.0:
+                        existing_profit = position.get('profit', 0)
+                        position['profit'] = existing_profit + profit
+                        position['partial_sells'] = position.get('partial_sells', 0) + 1
+                    else:
+                        position['profit'] = profit
+
+                    position['sell_price'] = price
+                    position['sell_time'] = datetime.now().isoformat()
+                    position['sell_ratio'] = sell_qty_ratio
+            else:
+                logger.error(f"[ULTRA-FAST] Sell order failed for {ticker}")
 
         except Exception as e:
             logger.error(f"[ULTRA-FAST] Error selling {ticker}: {str(e)}")

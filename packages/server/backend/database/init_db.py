@@ -16,7 +16,10 @@ from backend.database.models import (
     StrategyLog,
     PortfolioSnapshot,
     UltraFastPosition,
-    BacktestResult
+    BacktestResult,
+    WebsocketTickData,
+    WebsocketAggregatedTick,
+    WebsocketTrade
 )
 
 
@@ -30,7 +33,7 @@ def init_database():
     engine = create_engine(DATABASE_URL, echo=True)
 
     print(f"\nDatabase URL: {DATABASE_URL}")
-    print(f"Importing models: Trade, StrategyLog, PortfolioSnapshot, UltraFastPosition, BacktestResult")
+    print(f"Importing models: Trade, StrategyLog, PortfolioSnapshot, UltraFastPosition, BacktestResult, WebSocket models")
 
     # Create all tables
     Base.metadata.create_all(bind=engine)
@@ -42,8 +45,11 @@ def init_database():
     print("  - trades")
     print("  - strategy_logs")
     print("  - portfolio_snapshots")
-    print("  - ultra_fast_positions (NEW)")
+    print("  - ultra_fast_positions")
     print("  - backtest_results")
+    print("  - websocket_tick_data (NEW)")
+    print("  - websocket_aggregated_ticks (NEW)")
+    print("  - websocket_trades (NEW)")
     print("\n✅ Ready to use!")
 
 

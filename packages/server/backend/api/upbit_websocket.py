@@ -1,0 +1,362 @@
+"""
+Upbit WebSocket API Client
+Real-time tick data collection for ultra-fast scalping
+"""
+
+import asyncio
+import json
+import logging
+from datetime import datetime
+from typing import Dict, List, Optional, Callable, Any
+from collections import defaultdict, deque
+import websockets
+from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TickData:
+    """개별 체결 데이터"""
+    ticker: str
+    timestamp: datetime
+    trade_price: float
+    trade_volume: float
+    ask_bid: str  # 'ASK' or 'BID'
+    sequential_id: int
+
+
+@dataclass
+class AggregatedTick:
+    """5초 집계 데이터"""
+    ticker: str
+    timestamp: datetime
+    open_price: float
+    high_price: float
+    low_price: float
+    close_price: float
+    volume: float
+    trade_count: int
+    buy_volume: float
+    sell_volume: float
+
+    @property
+    def fill_ratio(self) -> float:
+        """매수량 비율 (0.0 ~ 1.0)"""
+        total = self.buy_volume + self.sell_volume
+        if total == 0:
+            return 0.5
+        return self.buy_volume / total
+
+    @property
+    def volume_ratio(self) -> float:
+        """거래량 비율"""
+        return self.volume
+
+
+class UpbitWebSocketClient:
+    """Upbit WebSocket 클라이언트"""
+
+    def __init__(self):
+        self.ws = None
+        self.subscribed_tickers: List[str] = []
+
+        # 틱 데이터 버퍼 (각 코인별로 5초 윈도우 내 틱 저장)
+        self.tick_buffer: Dict[str, deque] = defaultdict(lambda: deque(maxlen=1000))
+
+        # 5초 집계 데이터 저장
+        self.aggregated_ticks: Dict[str, deque] = defaultdict(lambda: deque(maxlen=100))
+
+        # 1분 OHLCV 데이터 저장 (보조용)
+        self.minute_ohlcv: Dict[str, deque] = defaultdict(lambda: deque(maxlen=240))
+
+        # 마지막 5초 윈도우 종료 시간 (각 코인별)
+        self.last_window_close: Dict[str, datetime] = {}
+
+        # 콜백 함수 등록
+        self.on_tick: Optional[Callable[[TickData], None]] = None
+        self.on_aggregated: Optional[Callable[[AggregatedTick], None]] = None
+
+        # 연결 상태
+        self.is_connected = False
+        self.last_pong = datetime.now()
+
+        logger.info("UpbitWebSocketClient initialized")
+
+    async def connect(self, codes: List[str]) -> bool:
+        """
+        WebSocket 연결
+
+        Args:
+            codes: 구독할 코인 목록 (e.g., ["KRW-BTC", "KRW-ETH"])
+
+        Returns:
+            연결 성공 여부
+        """
+        try:
+            uri = "wss://api.upbit.com/websocket/v1"
+
+            async with websockets.connect(uri) as ws:
+                self.ws = ws
+                self.is_connected = True
+                self.subscribed_tickers = codes
+
+                logger.info(f"[WebSocket] Connected to {uri}")
+
+                # 구독 메시지 전송
+                await self._subscribe(codes)
+
+                # 메시지 수신 루프 (PING/PONG 포함)
+                await self._receive_loop()
+
+        except Exception as e:
+            logger.error(f"[WebSocket] Connection error: {str(e)}")
+            self.is_connected = False
+            return False
+
+    async def _subscribe(self, codes: List[str]) -> None:
+        """코인 구독"""
+        if not self.ws:
+            return
+
+        try:
+            # Upbit WebSocket 구독 메시지 형식
+            subscription_message = {
+                "ticket": "trading_bot",
+                "type": "trade",  # 체결 데이터 (가장 낮은 지연)
+                "codes": codes,
+                "format": "SIMPLE"  # 간소화 형식 (대역폭 절약)
+            }
+
+            await self.ws.send(json.dumps([subscription_message]))
+            logger.info(f"[WebSocket] Subscribed to {len(codes)} coins: {codes[:5]}...")
+
+        except Exception as e:
+            logger.error(f"[WebSocket] Subscription error: {str(e)}")
+
+    async def _receive_loop(self) -> None:
+        """메시지 수신 루프"""
+        ping_interval = 120  # Upbit 120초 타임아웃
+        last_ping = datetime.now()
+
+        try:
+            while self.is_connected:
+                try:
+                    # 타임아웃: 메시지가 없으면 PING 전송
+                    message = await asyncio.wait_for(self.ws.recv(), timeout=ping_interval)
+
+                    # 메시지 파싱 및 처리
+                    await self._process_message(message)
+
+                except asyncio.TimeoutError:
+                    # PING 전송
+                    try:
+                        await self.ws.send("PING")
+                        last_ping = datetime.now()
+                        logger.debug("[WebSocket] PING sent")
+                    except Exception as e:
+                        logger.error(f"[WebSocket] PING error: {str(e)}")
+                        self.is_connected = False
+                        break
+
+        except asyncio.CancelledError:
+            logger.info("[WebSocket] Receive loop cancelled")
+        except Exception as e:
+            logger.error(f"[WebSocket] Receive loop error: {str(e)}")
+            self.is_connected = False
+
+    async def _process_message(self, message: str) -> None:
+        """메시지 처리"""
+        try:
+            # PONG 응답 체크
+            if message == "PONG":
+                self.last_pong = datetime.now()
+                logger.debug("[WebSocket] PONG received")
+                return
+
+            # JSON 파싱
+            data = json.loads(message)
+
+            # 데이터 타입 확인
+            if isinstance(data, list):
+                # SIMPLE 형식: [code, trade_price, trade_volume, ask_bid, sequential_id, ...]
+                if len(data) >= 5:
+                    await self._process_trade_tick(data)
+            elif isinstance(data, dict):
+                # 기타 메시지 (구독 확인 등)
+                logger.debug(f"[WebSocket] Dict message: {data}")
+
+        except json.JSONDecodeError as e:
+            logger.debug(f"[WebSocket] JSON decode error: {str(e)}")
+        except Exception as e:
+            logger.error(f"[WebSocket] Message processing error: {str(e)}")
+
+    async def _process_trade_tick(self, data: list) -> None:
+        """개별 체결 데이터 처리"""
+        try:
+            # SIMPLE 형식 파싱
+            ticker = data[0]  # 코드
+            trade_price = float(data[1])  # 체결가
+            trade_volume = float(data[2])  # 체결량
+            ask_bid = data[3]  # ASK/BID
+            sequential_id = int(data[4])  # 연속 ID
+
+            # TickData 생성
+            tick = TickData(
+                ticker=ticker,
+                timestamp=datetime.now(),
+                trade_price=trade_price,
+                trade_volume=trade_volume,
+                ask_bid=ask_bid,
+                sequential_id=sequential_id
+            )
+
+            # 버퍼에 저장
+            self.tick_buffer[ticker].append(tick)
+
+            # 콜백 호출
+            if self.on_tick:
+                self.on_tick(tick)
+
+            # 5초 윈도우 집계
+            await self._aggregate_5sec(ticker)
+
+        except Exception as e:
+            logger.debug(f"[WebSocket] Tick processing error: {str(e)}")
+
+    async def _aggregate_5sec(self, ticker: str) -> None:
+        """5초 윈도우 집계"""
+        try:
+            current_time = datetime.now()
+            buffer = self.tick_buffer[ticker]
+
+            if not buffer:
+                return
+
+            # 현재 시간의 5초 윈도우 계산
+            window_key = (current_time.timestamp() // 5) * 5
+
+            # 이전 윈도우와 다르면 새로운 집계 생성
+            last_window = self.last_window_close.get(ticker)
+
+            if last_window is None or (current_time.timestamp() - last_window.timestamp()) >= 5:
+                # 모든 틱 데이터 집계
+                if buffer:
+                    open_price = buffer[0].trade_price
+                    close_price = buffer[-1].trade_price
+                    high_price = max(t.trade_price for t in buffer)
+                    low_price = min(t.trade_price for t in buffer)
+
+                    volume = sum(t.trade_volume for t in buffer)
+                    buy_volume = sum(t.trade_volume for t in buffer if t.ask_bid == 'BID')
+                    sell_volume = sum(t.trade_volume for t in buffer if t.ask_bid == 'ASK')
+
+                    aggregated = AggregatedTick(
+                        ticker=ticker,
+                        timestamp=current_time,
+                        open_price=open_price,
+                        high_price=high_price,
+                        low_price=low_price,
+                        close_price=close_price,
+                        volume=volume,
+                        trade_count=len(buffer),
+                        buy_volume=buy_volume,
+                        sell_volume=sell_volume
+                    )
+
+                    # 저장
+                    self.aggregated_ticks[ticker].append(aggregated)
+                    self.last_window_close[ticker] = current_time
+
+                    # 콜백 호출
+                    if self.on_aggregated:
+                        self.on_aggregated(aggregated)
+
+                    logger.debug(
+                        f"[TICK-5S] {ticker} | Vol: {volume:.2f} | "
+                        f"O:{open_price:.0f} H:{high_price:.0f} L:{low_price:.0f} C:{close_price:.0f} | "
+                        f"Fill: {aggregated.fill_ratio:.1%}"
+                    )
+
+        except Exception as e:
+            logger.debug(f"[WebSocket] Aggregation error: {str(e)}")
+
+    async def unsubscribe(self, codes: List[str]) -> None:
+        """구독 해제"""
+        if not self.ws:
+            return
+
+        try:
+            unsubscribe_message = {
+                "ticket": "trading_bot",
+                "type": "trade",
+                "codes": codes,
+                "format": "SIMPLE"
+            }
+
+            await self.ws.send(json.dumps([unsubscribe_message]))
+            logger.info(f"[WebSocket] Unsubscribed from {codes}")
+
+        except Exception as e:
+            logger.error(f"[WebSocket] Unsubscribe error: {str(e)}")
+
+    async def disconnect(self) -> None:
+        """연결 종료"""
+        self.is_connected = False
+
+        try:
+            if self.ws:
+                await self.ws.close()
+                logger.info("[WebSocket] Disconnected")
+        except Exception as e:
+            logger.error(f"[WebSocket] Disconnect error: {str(e)}")
+
+    def get_latest_ticks(self, ticker: str, count: int = 100) -> List[TickData]:
+        """최근 틱 데이터 조회"""
+        buffer = self.tick_buffer[ticker]
+        return list(buffer)[-count:] if buffer else []
+
+    def get_aggregated_ticks(self, ticker: str, count: int = 60) -> List[AggregatedTick]:
+        """5초 집계 데이터 조회"""
+        aggregated = self.aggregated_ticks[ticker]
+        return list(aggregated)[-count:] if aggregated else []
+
+    def get_fill_ratio(self, ticker: str) -> float:
+        """현재 매수 비율 (최근 5초)"""
+        aggregated = self.aggregated_ticks[ticker]
+        if aggregated:
+            return aggregated[-1].fill_ratio
+        return 0.5
+
+    def get_volume_surge(self, ticker: str, window_seconds: int = 5) -> float:
+        """거래량 급증 배수 (현재 vs 평균)"""
+        ticks = self.get_latest_ticks(ticker, count=100)
+
+        if len(ticks) < 20:
+            return 1.0
+
+        # 최근 5초 거래량
+        recent_volume = sum(t.trade_volume for t in ticks[-10:])
+
+        # 이전 거래량 평균
+        if len(ticks) > 10:
+            prev_volume = sum(t.trade_volume for t in ticks[:-10]) / (len(ticks) - 10)
+        else:
+            prev_volume = recent_volume
+
+        if prev_volume == 0:
+            return 1.0
+
+        return recent_volume / prev_volume
+
+
+# 글로벌 WebSocket 인스턴스
+_websocket_client: Optional[UpbitWebSocketClient] = None
+
+
+def get_websocket_client() -> UpbitWebSocketClient:
+    """WebSocket 클라이언트 싱글톤"""
+    global _websocket_client
+    if _websocket_client is None:
+        _websocket_client = UpbitWebSocketClient()
+    return _websocket_client
