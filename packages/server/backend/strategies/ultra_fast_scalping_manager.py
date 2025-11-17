@@ -126,7 +126,12 @@ class UltraFastScalpingManager:
         coins_to_trade = enabled_coins if enabled_coins else self._get_all_coins()
 
         logger.info(f"[ULTRA-FAST-{session.id}] Starting with {len(coins_to_trade)} coins (all coins)")
-        logger.info(f"[ULTRA-FAST-{session.id}] Config: VOL={volume_multiplier}x | BUY={amount_per_trade} | TP={take_profit_pct}% | SL={stop_loss_pct}%")
+        logger.info(f"[ULTRA-FAST-{session.id}] Config: VOL={volume_multiplier}x | BUY={amount_per_trade:,.0f} KRW | TP={take_profit_pct}% | SL={stop_loss_pct}%")
+
+        # 현재 잔고 확인
+        current_balance = self.upbit_client.get_balance("KRW")
+        min_required = amount_per_trade * 0.5
+        logger.info(f"[ULTRA-FAST-{session.id}] Balance: {current_balance:,.0f} KRW (min required: {min_required:,.0f} KRW)")
 
         cycle_count = 0
 
@@ -192,8 +197,11 @@ class UltraFastScalpingManager:
 
             # 3단계: 보유 현금 조회 (1회 API 호출)
             balance = self.upbit_client.get_balance("KRW")
-            if not balance or balance < 100000:  # 최소 100,000 KRW 필요
-                logger.debug(f"[ULTRA-FAST] Insufficient balance ({balance}KRW)")
+
+            # 최소 필요 금액: amount_per_trade의 50% 이상 (유연한 기준)
+            min_balance = amount_per_trade * 0.5
+            if not balance or balance < min_balance:
+                logger.debug(f"[ULTRA-FAST] Insufficient balance ({balance}KRW < {min_balance}KRW required)")
                 return
 
             # 4단계: 신호 확인 및 매수 실행

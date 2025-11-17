@@ -53,17 +53,30 @@ async def diagnose_recent_opportunities(hours: int = 9):
         print(f"[OK] 총 {len(all_tickers)}개 코인 조회됨")
 
         # 3. 기본 설정 (2.5x 최적화 버전)
+        amount_per_trade = 50000  # 기본 거래 금액
         strategy_params = {
             "volume_multiplier": 2.5,
             "take_profit_percent": 3.0,
             "stop_loss_percent": -1.5,
         }
 
+        # 현재 잔고 확인
+        current_balance = upbit_client.get_balance("KRW")
+        min_required_balance = amount_per_trade * 0.5
+
         print(f"\n[3] 진단 파라미터 설정")
         print(f"   - Volume Multiplier: {strategy_params['volume_multiplier']}x")
         print(f"   - Take Profit: {strategy_params['take_profit_percent']}%")
         print(f"   - Stop Loss: {strategy_params['stop_loss_percent']}%")
+        print(f"   - Amount Per Trade: {amount_per_trade:,.0f} KRW")
         print(f"   - 분석 범위: 최근 {hours}시간")
+        print(f"\n   [BALANCE CHECK]")
+        print(f"   - 현재 잔고: {current_balance:,.0f} KRW")
+        print(f"   - 최소 필요: {min_required_balance:,.0f} KRW")
+        if current_balance < min_required_balance:
+            print(f"   - 상태: WARNING - 자금 부족 ({current_balance - min_required_balance:,.0f} KRW 부족)")
+        else:
+            print(f"   - 상태: OK - 거래 가능")
 
         # 4. 각 코인 분석
         print(f"\n[4] {len(all_tickers)}개 코인 분석 시작...")
