@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """
-Import 테스트 스크립트
-Test script for checking all imports
+Import test script
 """
 
 import sys
+import os
+
+# Windows encoding fix
+if sys.platform == "win32":
+    os.environ['PYTHONIOENCODING'] = 'utf-8'
 
 print("=" * 80)
-print("Import 테스트 / Import Test")
+print("Import Test / Testing module imports...")
 print("=" * 80)
 print()
 
@@ -21,35 +26,38 @@ tests = [
 passed = 0
 failed = 0
 
-for module_name, items in tests:
+for i, (module_name, items) in enumerate(tests, 1):
     try:
-        print(f"[1/4] {module_name}...", end=" ")
+        print(f"[{i}/{len(tests)}] {module_name}...", end=" ")
         module = __import__(module_name, fromlist=items.split(","))
-        print("✓ OK")
+        print("OK")
         passed += 1
     except Exception as e:
-        print(f"✗ FAILED: {e}")
+        print(f"FAILED")
+        print(f"     Error: {e}")
         failed += 1
 
 print()
 print("=" * 80)
-print(f"결과: {passed} 성공, {failed} 실패")
+print(f"Result: {passed} passed, {failed} failed")
 print("=" * 80)
 
 if failed > 0:
     print()
-    print("해결책:")
-    print("1. 필요한 패키지 설치:")
-    print("   pip install fastapi uvicorn sqlalchemy")
+    print("Solution:")
+    print("1. Install dependencies:")
+    print("   pip install fastapi uvicorn sqlalchemy upbit-exchange-api")
     print()
-    print("2. .env 파일 확인:")
+    print("2. Check .env file:")
     print("   - UPBIT_ACCESS_KEY=...")
     print("   - UPBIT_SECRET_KEY=...")
     sys.exit(1)
 else:
     print()
-    print("✓ 모든 import 성공! 거래 시작 가능")
+    print("All imports successful! Ready to start trading")
     print()
-    print("거래 시작:")
-    print("  python run_trading.py")
+    print("Start trading:")
+    print("  Windows: START.bat (double-click)")
+    print("  Mac/Linux: ./START.sh")
+    print("  Direct: python run_trading.py")
     sys.exit(0)

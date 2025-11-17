@@ -12,7 +12,7 @@ from backend.trading.ws_automated_trader import WebSocketAutomatedTrader
 from backend.trading.auto_trading_orchestrator import AutoTradingOrchestrator
 from backend.trading.trade_analytics import TradeAnalytics, get_trade_analytics
 from backend.database.auto_trading_repository import AutoTradingRepository
-from backend.api.upbit_websocket_client import UpbitWebSocketClient
+from backend.api.upbit_websocket import UpbitWebSocketClient
 from backend.api.upbit_client import UpbitClient
 from backend.trading.order_executor import OrderExecutor
 from backend.trading.exit_controller import ExitController
