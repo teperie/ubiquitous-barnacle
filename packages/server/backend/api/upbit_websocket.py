@@ -85,29 +85,35 @@ class UpbitWebSocketClient:
 
     async def connect(self, codes: List[str]) -> bool:
         """
-        WebSocket 연결
+        WebSocket 연결 (논블로킹)
 
         Args:
             codes: 구독할 코인 목록 (e.g., ["KRW-BTC", "KRW-ETH"])
 
         Returns:
-            연결 성공 여부
+            연결 성공 여부 (즉시 반환)
         """
+        if self.is_connected:
+            logger.warning("[WebSocket] Already connected")
+            return True
+
         try:
             uri = "wss://api.upbit.com/websocket/v1"
 
-            async with websockets.connect(uri) as ws:
-                self.ws = ws
-                self.is_connected = True
-                self.subscribed_tickers = codes
+            # WebSocket 연결 시작 (블로킹 방지)
+            self.ws = await websockets.connect(uri)
+            self.is_connected = True
+            self.subscribed_tickers = codes
 
-                logger.info(f"[WebSocket] Connected to {uri}")
+            logger.info(f"[WebSocket] Connected to {uri}")
 
-                # 구독 메시지 전송
-                await self._subscribe(codes)
+            # 구독 메시지 전송
+            await self._subscribe(codes)
 
-                # 메시지 수신 루프 (PING/PONG 포함)
-                await self._receive_loop()
+            # 메시지 수신 루프를 별도 태스크로 실행 (논블로킹)
+            asyncio.create_task(self._receive_loop())
+
+            return True
 
         except Exception as e:
             logger.error(f"[WebSocket] Connection error: {str(e)}")

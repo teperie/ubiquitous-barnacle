@@ -133,7 +133,7 @@ class WebsocketScalpingManager:
         return session
 
     async def start_session(self, session_id: str) -> WebsocketScalpingSession:
-        """세션 시작"""
+        """세션 시작 (WebSocket 연결은 백그라운드에서)"""
         session = self.sessions.get(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
@@ -141,26 +141,36 @@ class WebsocketScalpingManager:
         session.status = WebsocketSessionStatus.CONNECTING
         session.started_at = datetime.now()
 
-        # WebSocket 연결
+        # 콜백 등록 (백그라운드 작업 전에)
+        self.ws_client.on_aggregated = self._on_aggregated_tick
+
+        # WebSocket 연결을 백그라운드 태스크로 실행 (비동기 논블로킹)
         coins = session.enabled_coins or self._get_all_coins()
+        asyncio.create_task(self._connect_websocket(session_id, coins))
+
+        # 모니터링 루프 시작
+        asyncio.create_task(self._monitor_loop(session_id))
+
+        logger.info(f"[WS-Scalping-{session.id}] Session created, WebSocket connection starting in background")
+
+        return session
+
+    async def _connect_websocket(self, session_id: str, coins: List[str]) -> None:
+        """백그라운드에서 WebSocket 연결 (비동기)"""
+        session = self.sessions.get(session_id)
+        if not session:
+            return
+
         try:
+            logger.info(f"[WS-Scalping-{session_id}] Connecting to WebSocket with {len(coins)} coins...")
             await self.ws_client.connect(coins)
             session.status = WebsocketSessionStatus.RUNNING
-            logger.info(f"[WS-Scalping-{session.id}] Session started with {len(coins)} coins")
-
-            # 콜백 등록
-            self.ws_client.on_aggregated = self._on_aggregated_tick
-
-            # 모니터링 루프 시작
-            asyncio.create_task(self._monitor_loop(session_id))
+            logger.info(f"[WS-Scalping-{session_id}] WebSocket connected successfully")
 
         except Exception as e:
             session.status = WebsocketSessionStatus.ERROR
             session.error_message = str(e)
-            logger.error(f"[WS-Scalping] Failed to start session: {str(e)}")
-            raise
-
-        return session
+            logger.error(f"[WS-Scalping-{session_id}] WebSocket connection failed: {str(e)}")
 
     async def stop_session(self, session_id: str) -> WebsocketScalpingSession:
         """세션 중지"""
