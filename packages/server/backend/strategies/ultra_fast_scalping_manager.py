@@ -356,16 +356,18 @@ class UltraFastScalpingManager:
                         continue
 
                     # 매도 판단 (손절, 익절, 상승추세 보류)
-                    should_sell, reason = strategy.should_sell(
+                    should_sell, reason, sell_qty_ratio = strategy.should_sell(
                         current_price=current_price,
                         data=df,
                         avg_buy_price=buy_price
                     )
 
                     if should_sell:
-                        # 매도 실행
-                        await self._execute_sell(ticker, current_price, position, profit_pct, reason)
-                        tickers_to_remove.append(ticker)
+                        # 매도 실행 (부분 또는 전량)
+                        await self._execute_sell(ticker, current_price, position, profit_pct, reason, sell_qty_ratio)
+                        # 전량 매도 시만 포지션 제거, 부분 매도는 계속 모니터링
+                        if sell_qty_ratio >= 1.0:
+                            tickers_to_remove.append(ticker)
                         logger.info(f"[SELL] {ticker} | {profit_pct:+.2f}% | {reason}")
 
             except Exception as e:
@@ -390,27 +392,55 @@ class UltraFastScalpingManager:
         price: float,
         position: Dict,
         profit_pct: float,
-        reason: str
+        reason: str,
+        sell_qty_ratio: float = 1.0
     ) -> None:
-        """매도 실행"""
-        if not self.upbit_client:
+        """
+        매도 실행 (부분 또는 전량)
+
+        Args:
+            sell_qty_ratio: 판매량 비율 (0.0 ~ 1.0)
+                - 1.0: 전량 매도 (손절, 익절 시 상승추세 종료, 시간 초과)
+                - 0.5: 50% 부분 매도 (익절 시 상승추세 중 - 수익 보호 + 추가 이익 기회)
+                - 0.0: 보유 (매도 안함)
+        """
+        if not self.upbit_client or sell_qty_ratio <= 0.0:
             return
 
         try:
             # 해당 코인의 보유량 조회
             holdings = self.upbit_client.get_balance(ticker)
             if holdings and holdings > 0:
+                # 실제 매도량 계산 (비율에 따라)
+                sell_amount = holdings * sell_qty_ratio
+
+                # 소수 자리 처리 (최소 거래 단위 고려)
+                sell_amount = round(sell_amount, 8)
+
+                if sell_amount <= 0:
+                    return
+
                 # 매도 주문
-                order = self.upbit_client.sell_market(ticker, holdings)
+                order = self.upbit_client.sell_market(ticker, sell_amount)
                 if order:
                     # 수익/손실 계산 및 기록
                     buy_amount = position.get('amount', 0)
                     profit = buy_amount * profit_pct / 100
 
                     async with self.lock:
-                        position['profit'] = profit
+                        # 부분 매도인 경우 기존 수익에 추가
+                        if sell_qty_ratio < 1.0:
+                            existing_profit = position.get('profit', 0)
+                            position['profit'] = existing_profit + profit
+                            position['partial_sells'] = position.get('partial_sells', 0) + 1
+                            logger.info(f"[ULTRA-FAST] {ticker}: {sell_qty_ratio*100:.0f}% partial sell (profit: {profit:,.0f}KRW)")
+                        else:
+                            position['profit'] = profit
+                            logger.info(f"[ULTRA-FAST] {ticker}: full sell (profit: {profit:,.0f}KRW)")
+
                         position['sell_price'] = price
                         position['sell_time'] = datetime.now().isoformat()
+                        position['sell_ratio'] = sell_qty_ratio
 
         except Exception as e:
             logger.error(f"[ULTRA-FAST] Error selling {ticker}: {str(e)}")

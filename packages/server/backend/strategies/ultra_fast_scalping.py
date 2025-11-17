@@ -300,18 +300,25 @@ class UltraFastScalpingStrategy(BaseStrategy):
         current_price: float,
         data: pd.DataFrame,
         avg_buy_price: float = None
-    ) -> Tuple[bool, str]:
+    ) -> Tuple[bool, str, float]:
         """
         매도 신호 판단 (매 틱마다 실행)
 
+        반환값: (should_sell, reason, sell_quantity_ratio)
+        - sell_quantity_ratio: 0.0 (보유) ~ 1.0 (전량 매도)
+          * 손절/시간만료: 1.0 (전량)
+          * 익절 (상승추세 종료): 1.0 (전량)
+          * 익절 (상승추세 중): 0.5 (50% 부분 매도 - 수익 보호 + 추가 이익 기회)
+
         로직:
-        1. 손절: -1.5% 도달 → 즉시 매도 (무조건)
-        2. 익절: +3% 도달 AND 상승 추세 종료 → 매도
-        3. 상승 추세 지속 → 매도 보류
-        4. 시간 만료 → 매도
+        1. 손절: -1.5% 도달 → 전량 매도 (무조건, 리스크 관리)
+        2. 익절: +3% 도달 AND 상승 추세 종료 → 전량 매도
+        3. 익절: +3% 도달 AND 상승 추세 중 → 부분 매도 (50%)
+        4. 상승 추세 지속 → 보유
+        5. 시간 만료 → 전량 매도
         """
         if not avg_buy_price or avg_buy_price == 0:
-            return False, "보유 포지션 없음"
+            return False, "보유 포지션 없음", 0.0
 
         self.tick_count += 1
         profit_pct = ((current_price - avg_buy_price) / avg_buy_price) * 100
@@ -325,28 +332,29 @@ class UltraFastScalpingStrategy(BaseStrategy):
         stop_loss = self.params.get('stop_loss_percent', -1.5)
         max_hold_seconds = self.params.get('max_hold_seconds', 1800)
 
-        # === 1. 손절: 무조건 실행 ===
+        # === 1. 손절: 무조건 전량 매도 ===
         if profit_pct <= stop_loss:
-            logger.error(f"[{self.ticker}] STOP LOSS: {profit_pct:.2f}% 손실 - 즉시 매도")
-            return True, f"손절: {profit_pct:.2f}% 손실"
+            logger.error(f"[{self.ticker}] STOP LOSS: {profit_pct:.2f}% 손실 - 전량 매도")
+            return True, f"손절: {profit_pct:.2f}% 손실", 1.0
 
         # === 2. 익절: 수익 조건 만족 시 ===
         if profit_pct >= take_profit:
             # 2-1. 상승 추세 체크
             if is_uptrend:
-                logger.info(f"[{self.ticker}] PROFIT AVAILABLE but UPTREND ACTIVE - 매도 보류 (수익: {profit_pct:.2f}%)")
-                return False, f"상승 추세 중: {profit_pct:.2f}% 수익 (매도 보류)"
+                # 상승 추세 중: 50% 부분 매도 (수익 보호 + 더 큰 이익 기회)
+                logger.info(f"[{self.ticker}] PROFIT AVAILABLE but UPTREND ACTIVE - 50% 부분 매도 (수익: {profit_pct:.2f}%)")
+                return True, f"부분익절: {profit_pct:.2f}% 수익 (상승 추세 중 50% 매도)", 0.5
             else:
-                # 2-2. 상승 추세 종료 → 매도
-                logger.warning(f"[{self.ticker}] TAKE PROFIT: {profit_pct:.2f}% 수익 - 상승 추세 종료")
-                return True, f"익절: {profit_pct:.2f}% 수익 (상승 추세 종료)"
+                # 상승 추세 종료: 전량 매도
+                logger.warning(f"[{self.ticker}] TAKE PROFIT: {profit_pct:.2f}% 수익 - 전량 매도 (상승 추세 종료)")
+                return True, f"익절: {profit_pct:.2f}% 수익 (상승 추세 종료)", 1.0
 
         # === 3. 시간 만료 체크 ===
         if self.buy_time:
             elapsed_seconds = (datetime.now() - self.buy_time).total_seconds()
             if elapsed_seconds > max_hold_seconds:
-                logger.warning(f"[{self.ticker}] TIME LIMIT EXCEEDED: {elapsed_seconds:.0f}초 경과 - 강제 매도")
-                return True, f"시간 만료: {elapsed_seconds:.0f}초 경과 (수익: {profit_pct:.2f}%)"
+                logger.warning(f"[{self.ticker}] TIME LIMIT EXCEEDED: {elapsed_seconds:.0f}초 경과 - 전량 매도")
+                return True, f"시간 만료: {elapsed_seconds:.0f}초 경과 (수익: {profit_pct:.2f}%)", 1.0
 
         # === 4. 보유 계속 ===
         uptrend_text = 'Yes' if is_uptrend else 'No'
@@ -356,7 +364,7 @@ class UltraFastScalpingStrategy(BaseStrategy):
         )
         logger.debug(f"[{self.ticker}] {log_msg}")
         uptrend_ko = '예' if is_uptrend else '아니오'
-        return False, "보유 중: {:.2f}% (상승 추세: {})".format(profit_pct, uptrend_ko)
+        return False, "보유 중: {:.2f}% (상승 추세: {})".format(profit_pct, uptrend_ko), 0.0
 
     def check_signal(self, df: Optional[pd.DataFrame] = None) -> Tuple[str, str, Dict[str, Any]]:
         """
