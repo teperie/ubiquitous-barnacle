@@ -29,11 +29,11 @@ class PatternSignal:
 
 class PatternDetector:
     """
-    Real-time pattern detection engine
+    Real-time pattern detection engine - 3가지 패턴 감지
 
-    Pattern A: 1-5sec volume spike (3x) + execution strength 150%+
-    Pattern B: 1min high volume + 20-40s adjustment + re-breakout
-    Pattern C: Sharp drop + volume explosion (200%+) + V-recovery
+    Pattern A (초단타): 거래량 1.5x + BID 55% + 스프레드 0.25% → 하루 수십 회
+    Pattern B (풀백): 거래량 2.5x + 풀백 -0.7~1.6% + 재돌파 → 하루 5회 이상
+    Pattern C (급락): 낙폭 -2% + 거래량 1.8x + 회복 0.3% → 하루 3~10회
     """
 
     def __init__(self, ws_client, volume_analyzer):
@@ -66,25 +66,25 @@ class PatternDetector:
 
         # Configuration
         self.config = {
-            # Pattern A
-            "pattern_a_volume_threshold": 3.0,  # 3x baseline
-            "pattern_a_fill_ratio": 0.60,  # 60% = 150% fill
-            "pattern_a_spread_max": 0.002,  # 0.2%
-            "pattern_a_price_surge": 0.01,  # 1% within 5 seconds
-            "pattern_a_cooldown_seconds": 30,
+            # Pattern A - 초단타 매수 추격형 (하루 수십 회)
+            "pattern_a_volume_threshold": 1.5,      # baseline 1.5x (완화: 3.0 -> 1.5)
+            "pattern_a_fill_ratio": 0.55,           # BID 55% 이상 (완화: 0.60 -> 0.55)
+            "pattern_a_spread_max": 0.0025,         # 스프레드 0.25% (완화: 0.002 -> 0.0025)
+            "pattern_a_price_surge": 0.002,         # 가격 변화 0.2% (완화: 0.007 -> 0.002)
+            "pattern_a_cooldown_seconds": 15,       # 쿨다운 15초 (단축: 30 -> 15)
 
-            # Pattern B
-            "pattern_b_volume_threshold": 3.0,  # 3x baseline
-            "pattern_b_adjustment_range": (-0.02, -0.01),  # -1% to -2% adjustment
-            "pattern_b_adjustment_min_time": 20,  # 20 seconds minimum
-            "pattern_b_adjustment_max_time": 40,  # 40 seconds maximum
-            "pattern_b_rebreak_threshold": 0.995,  # 99.5% of high
+            # Pattern B - 풀백 후 브레이크아웃 (하루 5회 이상)
+            "pattern_b_volume_threshold": 2.5,      # 1분 거래량 2.5x (완화: 3.0 -> 2.5)
+            "pattern_b_adjustment_range": (-0.016, -0.007),  # 풀백 -0.7% ~ -1.6% (완화)
+            "pattern_b_adjustment_min_time": 15,    # 최소 15초 (단축: 20 -> 15)
+            "pattern_b_adjustment_max_time": 40,    # 최대 40초 (유지)
+            "pattern_b_rebreak_threshold": 0.996,   # 재돌파 99.6% (완화: 0.995 -> 0.996)
 
-            # Pattern C
-            "pattern_c_drop_threshold": -0.05,  # -5% drop
-            "pattern_c_volume_threshold": 2.0,  # 200% = 2x volume
-            "pattern_c_recovery_threshold": 0.01,  # 1% recovery
-            "pattern_c_recovery_time": 10,  # 10 seconds
+            # Pattern C - 급락 후 반등 (하루 3~10회)
+            "pattern_c_drop_threshold": -0.02,      # 낙폭 -2% (완화: -0.03 -> -0.02)
+            "pattern_c_volume_threshold": 1.8,      # 거래량 1.8x (완화: 2.0 -> 1.8)
+            "pattern_c_recovery_threshold": 0.003,  # 회복 0.3% (완화: 0.005 -> 0.003)
+            "pattern_c_recovery_time": 15,          # 시간 15초 (확대: 10 -> 15)
         }
 
         logger.info("[PatternDetector] Initialized")
@@ -97,14 +97,14 @@ class PatternDetector:
         ask_bid_data: Dict,  # Orderbook data for spread
     ) -> Optional[PatternSignal]:
         """
-        Detect Pattern A: 1-5sec volume spike + execution strength
+        Detect Pattern A: 초단타 매수 추격형 (하루 수십 회)
 
         Entry Conditions:
-        - Volume spike: >= 3x baseline in 1-5 second window
-        - Execution strength: >= 150% fill ratio (BID dominance)
-        - Spread: <= 0.2%
-        - Price surge: >= 1% within 5 seconds
-        - Candle color: GREEN (bullish)
+        - Volume spike: >= 1.5x baseline (완화된 기준)
+        - Execution strength: >= 55% BID ratio
+        - Spread: <= 0.25%
+        - Price surge: >= 0.2% within 5 seconds
+        - Frequency: 하루 수십 회 포착 기대
 
         Returns:
             PatternSignal if detected, None otherwise
@@ -182,14 +182,15 @@ class PatternDetector:
         orderbook_data: Dict,
     ) -> Optional[PatternSignal]:
         """
-        Detect Pattern B: Large volume candle + adjustment + re-breakout
+        Detect Pattern B: 풀백 후 브레이크아웃 (하루 5회 이상)
 
         Entry Conditions:
-        - 1-minute high volume: >= 3x baseline
-        - Price adjusts: -1% to -2% from high
-        - Adjustment time: 20-40 seconds
-        - Re-breakout: Price >= 99.5% of minute high with volume
+        - 1-minute volume: >= 2.5x baseline
+        - Price adjustment: -0.7% to -1.6% from high
+        - Adjustment time: 15-40 seconds
+        - Re-breakout: Price >= 99.6% of minute high
         - Bid > Ask pressure in orderbook
+        - Frequency: 강세장 기준 하루 5회 이상 포착
 
         Returns:
             PatternSignal if detected, None otherwise
@@ -270,13 +271,14 @@ class PatternDetector:
         latest_volume: float,
     ) -> Optional[PatternSignal]:
         """
-        Detect Pattern C: Sharp drop + volume explosion + V-recovery
+        Detect Pattern C: 급락 후 반등 (하루 3~10회)
 
         Entry Conditions:
-        - Sharp drop: >= 5% from high
-        - Volume explosion: >= 200% baseline
-        - V-recovery: >= 1% from low within 10 seconds
-        - Entry: At 80% recovery level with BID dominance
+        - Sharp drop: >= 2% from high
+        - Volume explosion: >= 1.8x baseline
+        - V-recovery: >= 0.3% from low within 15 seconds
+        - Entry: At recovery level with volume confirmation
+        - Frequency: 하루 3~10회 포착
 
         Returns:
             PatternSignal if detected, None otherwise
