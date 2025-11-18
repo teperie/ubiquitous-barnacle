@@ -129,15 +129,15 @@ class UpbitWebSocketClient:
             return
 
         try:
-            # Upbit WebSocket 구독 메시지 형식
-            subscription_message = {
-                "ticket": "trading_bot",
-                "type": "trade",  # 체결 데이터 (가장 낮은 지연)
-                "codes": codes,
-                "format": "SIMPLE"  # 간소화 형식 (대역폭 절약)
-            }
+            # Upbit WebSocket 구독 메시지 형식 (정확한 Upbit API 스펙)
+            # Ticket object (필수) + Data type object + Format object
+            subscription_message = [
+                {"ticket": "trading_bot"},
+                {"type": "trade", "codes": codes},  # 체결 데이터 (가장 낮은 지연)
+                {"format": "SIMPLE"}  # 간소화 형식 (대역폭 절약)
+            ]
 
-            await self.ws.send(json.dumps([subscription_message]))
+            await self.ws.send(json.dumps(subscription_message))
             logger.info(f"[WebSocket] Subscribed to {len(codes)} coins: {codes[:5]}...")
 
         except Exception as e:
@@ -216,26 +216,69 @@ class UpbitWebSocketClient:
                     return
 
             # 데이터 타입 확인
-            if isinstance(data, list):
-                # SIMPLE 형식: [code, trade_price, trade_volume, ask_bid, sequential_id, ...]
-                if len(data) >= 5:
-                    await self._process_trade_tick(data)
-            elif isinstance(data, dict):
-                # 기타 메시지 (구독 확인, 에러 등)
-                if "error" in data:
+            if isinstance(data, dict):
+                # SIMPLE 형식: {"cd": "KRW-BTC", "tp": 123456, "tv": 0.1, "ab": "BID", "sid": 123, ...}
+                if "cd" in data and "tp" in data and "tv" in data:
+                    # 체결 데이터
+                    await self._process_trade_tick_simple(data)
+                elif "error" in data:
                     logger.warning(f"[WebSocket] Error message: {data}")
                 else:
                     logger.debug(f"[WebSocket] Dict message: {data}")
+            elif isinstance(data, list):
+                # 배열 형식 (DEFAULT 포맷)
+                if len(data) >= 5:
+                    await self._process_trade_tick(data)
 
         except json.JSONDecodeError as e:
             logger.debug(f"[WebSocket] JSON decode error: {str(e)}")
         except Exception as e:
             logger.error(f"[WebSocket] Message processing error: {str(e)}")
 
-    async def _process_trade_tick(self, data: list) -> None:
-        """개별 체결 데이터 처리"""
+    async def _process_trade_tick_simple(self, data: dict) -> None:
+        """SIMPLE 형식 체결 데이터 처리
+
+        SIMPLE 형식: abbreviated keys
+        - cd: code (ticker)
+        - tp: trade price
+        - tv: trade volume
+        - ab: ask/bid (BID or ASK)
+        - sid: sequential id
+        """
         try:
-            # SIMPLE 형식 파싱
+            ticker = data.get("cd")  # 코드
+            trade_price = float(data.get("tp", 0))  # 체결가
+            trade_volume = float(data.get("tv", 0))  # 체결량
+            ask_bid = data.get("ab", "BID")  # ASK/BID
+            sequential_id = int(data.get("sid", 0))  # 연속 ID
+
+            # TickData 생성
+            tick = TickData(
+                ticker=ticker,
+                timestamp=datetime.now(),
+                trade_price=trade_price,
+                trade_volume=trade_volume,
+                ask_bid=ask_bid,
+                sequential_id=sequential_id
+            )
+
+            # 버퍼에 저장
+            self.tick_buffer[ticker].append(tick)
+
+            # 콜백 호출
+            if self.on_tick:
+                self.on_tick(tick)
+
+            # 5초 윈도우 집계
+            await self._aggregate_5sec(ticker)
+
+        except Exception as e:
+            logger.debug(f"[WebSocket] SIMPLE format tick processing error: {str(e)}")
+
+    async def _process_trade_tick(self, data: list) -> None:
+        """DEFAULT/배열 형식 체결 데이터 처리"""
+        try:
+            # 배열 형식 파싱
             ticker = data[0]  # 코드
             trade_price = float(data[1])  # 체결가
             trade_volume = float(data[2])  # 체결량
@@ -263,7 +306,7 @@ class UpbitWebSocketClient:
             await self._aggregate_5sec(ticker)
 
         except Exception as e:
-            logger.debug(f"[WebSocket] Tick processing error: {str(e)}")
+            logger.debug(f"[WebSocket] Array format tick processing error: {str(e)}")
 
     async def _aggregate_5sec(self, ticker: str) -> None:
         """5초 윈도우 집계"""
@@ -328,14 +371,13 @@ class UpbitWebSocketClient:
             return
 
         try:
-            unsubscribe_message = {
-                "ticket": "trading_bot",
-                "type": "trade",
-                "codes": codes,
-                "format": "SIMPLE"
-            }
+            unsubscribe_message = [
+                {"ticket": "trading_bot"},
+                {"type": "trade", "codes": codes},
+                {"format": "SIMPLE"}
+            ]
 
-            await self.ws.send(json.dumps([unsubscribe_message]))
+            await self.ws.send(json.dumps(unsubscribe_message))
             logger.info(f"[WebSocket] Unsubscribed from {codes}")
 
         except Exception as e:
@@ -398,6 +440,10 @@ class UpbitWebSocketClient:
                 logger.info("[WebSocket] Disconnected")
         except Exception as e:
             logger.error(f"[WebSocket] Disconnect error: {str(e)}")
+
+    async def close(self) -> None:
+        """연결 종료 (disconnect의 별칭)"""
+        await self.disconnect()
 
     def get_latest_ticks(self, ticker: str, count: int = 100) -> List[TickData]:
         """최근 틱 데이터 조회"""

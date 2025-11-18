@@ -54,6 +54,28 @@ class AutomatedTradingSystem:
 
         logger.info("[AutoTradingSystem] Initialized")
 
+    def _get_default_coins(self) -> list:
+        """Get default coins to trade from Upbit"""
+        try:
+            import pyupbit
+            # Get all KRW market tickers
+            krw_tickers = pyupbit.get_tickers("KRW")
+            if krw_tickers:
+                # Exclude stablecoins
+                exclude = ['KRW-USDT', 'KRW-USDC', 'KRW-BUSD', 'KRW-DAI']
+                krw_coins = [t for t in krw_tickers if t not in exclude]
+                # Return top 20-30 coins to prevent too many subscriptions
+                return krw_coins
+        except Exception as e:
+            logger.warning(f"[AutoTradingSystem] Failed to fetch coins from pyupbit: {str(e)}")
+
+        # Fallback to popular coins
+        return [
+            "KRW-BTC", "KRW-ETH", "KRW-XRP", "KRW-ADA", "KRW-SOL",
+            "KRW-DOGE", "KRW-AVAX", "KRW-LINK", "KRW-NEAR", "KRW-FIL",
+            "KRW-SAND", "KRW-MANA", "KRW-APE", "KRW-ARB", "KRW-OP"
+        ]
+
     async def start_session(
         self,
         max_entries_per_coin: int = 2,
@@ -106,6 +128,13 @@ class AutomatedTradingSystem:
                 forbidden_filter=self.forbidden_filter,
                 volume_analyzer=self.volume_analyzer,
             )
+
+            # Connect WebSocket with enabled coins
+            coins_to_trade = enabled_coins or self._get_default_coins()
+            ws_connected = await self.ws_client.connect(coins_to_trade)
+            if not ws_connected:
+                raise Exception("Failed to connect to Upbit WebSocket")
+            logger.info(f"[AutoTradingSystem] Connected to WebSocket for {len(coins_to_trade)} coins")
 
             # Create database session if available
             if self.repository:
