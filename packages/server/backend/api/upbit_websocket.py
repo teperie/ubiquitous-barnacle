@@ -81,6 +81,11 @@ class UpbitWebSocketClient:
         self.is_connected = False
         self.last_pong = datetime.now()
 
+        # 비동기 작업
+        self.reconnect_task: Optional[asyncio.Task] = None
+        self.heartbeat_task: Optional[asyncio.Task] = None
+        self.receive_task: Optional[asyncio.Task] = None
+
         logger.info("UpbitWebSocketClient initialized")
 
     async def connect(self, codes: List[str]) -> bool:
@@ -111,10 +116,13 @@ class UpbitWebSocketClient:
             await self._subscribe(codes)
 
             # 메시지 수신 루프를 별도 태스크로 실행 (논블로킹)
-            asyncio.create_task(self._receive_loop())
+            self.receive_task = asyncio.create_task(self._receive_loop())
 
             # 재연결 루프 시작 (연결이 끊기면 자동 재연결)
-            asyncio.create_task(self._reconnect_loop(codes))
+            self.reconnect_task = asyncio.create_task(self._reconnect_loop(codes))
+
+            # Heartbeat 루프 시작 (서버 idle 연결 종료 방지)
+            self.heartbeat_task = asyncio.create_task(self._heartbeat_loop())
 
             return True
 
@@ -383,6 +391,30 @@ class UpbitWebSocketClient:
         except Exception as e:
             logger.error(f"[WebSocket] Unsubscribe error: {str(e)}")
 
+    async def _heartbeat_loop(self) -> None:
+        """주기적 heartbeat 전송 - Upbit 서버의 idle 연결 종료 방지"""
+        while self.is_connected:
+            try:
+                await asyncio.sleep(60)  # 60초마다 heartbeat
+
+                if not self.is_connected or not self.ws:
+                    break
+
+                # Ping 메시지 전송
+                try:
+                    await self.ws.send("PING")
+                    logger.debug("[WebSocket] PING sent (heartbeat)")
+                except Exception as e:
+                    logger.warning(f"[WebSocket] Failed to send heartbeat: {str(e)}")
+                    break
+
+            except asyncio.CancelledError:
+                logger.info("[WebSocket] Heartbeat loop cancelled")
+                break
+            except Exception as e:
+                logger.error(f"[WebSocket] Heartbeat loop error: {str(e)}")
+                await asyncio.sleep(5)
+
     async def _reconnect_loop(self, codes: List[str]) -> None:
         """자동 재연결 루프 (연결이 끊기면 자동으로 재연결)"""
         reconnect_delay = 5  # 초기 재연결 대기 시간
@@ -435,6 +467,14 @@ class UpbitWebSocketClient:
         self.is_connected = False
 
         try:
+            # 모든 백그라운드 루프 취소
+            if self.heartbeat_task:
+                self.heartbeat_task.cancel()
+            if self.reconnect_task:
+                self.reconnect_task.cancel()
+            if self.receive_task:
+                self.receive_task.cancel()
+
             if self.ws:
                 await self.ws.close()
                 logger.info("[WebSocket] Disconnected")

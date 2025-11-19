@@ -56,6 +56,8 @@ class AutomatedTradingSystem:
 
     def _get_default_coins(self) -> list:
         """Get default coins to trade from Upbit"""
+        # Limit to top 30 coins - WebSocket stability with too many coins
+        # 225+ coins causes subscription issues
         try:
             import pyupbit
             # Get all KRW market tickers
@@ -64,16 +66,19 @@ class AutomatedTradingSystem:
                 # Exclude stablecoins
                 exclude = ['KRW-USDT', 'KRW-USDC', 'KRW-BUSD', 'KRW-DAI']
                 krw_coins = [t for t in krw_tickers if t not in exclude]
-                # Return top 20-30 coins to prevent too many subscriptions
-                return krw_coins
+                # Return top 30 coins only to prevent WebSocket overload
+                return krw_coins[:30]
         except Exception as e:
             logger.warning(f"[AutoTradingSystem] Failed to fetch coins from pyupbit: {str(e)}")
 
-        # Fallback to popular coins
+        # Fallback to popular coins (30 coins)
         return [
             "KRW-BTC", "KRW-ETH", "KRW-XRP", "KRW-ADA", "KRW-SOL",
             "KRW-DOGE", "KRW-AVAX", "KRW-LINK", "KRW-NEAR", "KRW-FIL",
-            "KRW-SAND", "KRW-MANA", "KRW-APE", "KRW-ARB", "KRW-OP"
+            "KRW-SAND", "KRW-MANA", "KRW-APE", "KRW-ARB", "KRW-OP",
+            "KRW-ATOM", "KRW-DOT", "KRW-MATIC", "KRW-TRX", "KRW-SHIB",
+            "KRW-PEPE", "KRW-HBAR", "KRW-DYDX", "KRW-ENS", "KRW-BLUR",
+            "KRW-METIS", "KRW-ARKM", "KRW-BNT", "KRW-AERO", "KRW-MKR"
         ]
 
     async def start_session(
