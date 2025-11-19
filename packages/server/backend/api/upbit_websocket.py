@@ -192,9 +192,25 @@ class UpbitWebSocketClient:
             logger.error(f"[WebSocket] Receive loop error: {str(e)}")
             self.is_connected = False
 
-    async def _process_message(self, message: str) -> None:
+    async def _process_message(self, message) -> None:
         """메시지 처리"""
         try:
+            # 바이트 메시지를 문자열로 변환
+            if isinstance(message, bytes):
+                try:
+                    message = message.decode('utf-8')
+                except UnicodeDecodeError:
+                    logger.debug(f"[WebSocket] Failed to decode bytes message: {message[:50]}")
+                    return
+
+            # 모든 수신 메시지 로깅 (디버깅용)
+            if isinstance(message, str):
+                if len(message) < 200:
+                    logger.info(f"[WebSocket] Received: {message[:100]}")
+                elif "trade" in message:
+                    # 긴 trade 메시지도 로깅
+                    logger.debug(f"[WebSocket] Received trade tick: {message[:150]}")
+
             # 텍스트 메시지 체크 (PING/PONG 또는 UP 상태)
             if isinstance(message, str):
                 if message == "PONG":
