@@ -3,8 +3,9 @@ from typing import List, Dict, Optional, Any
 import pyupbit
 from datetime import datetime, timedelta
 import pandas as pd
+import os
 from backend.utils.logger import get_logger
-from backend.utils.config import get_settings
+from backend.utils.config import get_config
 
 logger = get_logger(__name__)
 
@@ -20,9 +21,9 @@ class UpbitClient:
             access_key: Upbit API access key
             secret_key: Upbit API secret key
         """
-        settings = get_settings()
-        self.access_key = access_key or settings.upbit_access_key
-        self.secret_key = secret_key or settings.upbit_secret_key
+        # Try to get from parameters, then environment variables (.env file)
+        self.access_key = access_key or os.getenv("UPBIT_ACCESS_KEY", "")
+        self.secret_key = secret_key or os.getenv("UPBIT_SECRET_KEY", "")
 
         if self.access_key and self.secret_key:
             try:

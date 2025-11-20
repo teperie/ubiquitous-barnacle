@@ -4,7 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import StaticPool
 from backend.database.models import Base
-from backend.utils.config import get_settings
+from backend.utils.config import get_config
 from backend.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -18,8 +18,8 @@ class Database:
 
     def __init__(self, database_url: str = None):
         """Initialize database connection"""
-        settings = get_settings()
-        self.database_url = database_url or settings.database_url
+        db_config = get_config("database", {})
+        self.database_url = database_url or db_config.get("url", "sqlite:///./data/trading.db")
 
         # Create data directory if it doesn't exist
         if self.database_url.startswith("sqlite"):
