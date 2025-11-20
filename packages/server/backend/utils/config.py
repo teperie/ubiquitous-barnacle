@@ -1,47 +1,8 @@
-"""Configuration management"""
+"""Configuration management - Load from YAML"""
 import os
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 import yaml
-from pydantic_settings import BaseSettings
-from pydantic import Field
-
-
-class Settings(BaseSettings):
-    """Application settings from environment variables"""
-
-    # Upbit API
-    upbit_access_key: str = Field(default="", alias="UPBIT_ACCESS_KEY")
-    upbit_secret_key: str = Field(default="", alias="UPBIT_SECRET_KEY")
-
-    # Trading
-    trading_mode: str = Field(default="simulation", alias="TRADING_MODE")
-    max_trade_amount: float = Field(default=50000, alias="MAX_TRADE_AMOUNT")
-    stop_loss_percent: float = Field(default=5.0, alias="STOP_LOSS_PERCENT")
-    take_profit_percent: float = Field(default=10.0, alias="TAKE_PROFIT_PERCENT")
-
-    # Database
-    database_url: str = Field(default="sqlite:///./data/trading.db", alias="DATABASE_URL")
-
-    # Server
-    host: str = Field(default="0.0.0.0", alias="HOST")
-    port: int = Field(default=8000, alias="PORT")
-    debug: bool = Field(default=True, alias="DEBUG")
-
-    # Security
-    secret_key: str = Field(default="change-this-secret-key", alias="SECRET_KEY")
-    algorithm: str = Field(default="HS256", alias="ALGORITHM")
-
-    # Logging
-    log_level: str = Field(default="INFO", alias="LOG_LEVEL")
-    log_file: str = Field(default="./data/logs/trading.log", alias="LOG_FILE")
-
-    # Strategy
-    strategy_check_interval: int = Field(default=60, alias="STRATEGY_CHECK_INTERVAL")
-
-    class Config:
-        env_file = ".env"
-        case_sensitive = False
 
 
 class ConfigManager:
@@ -87,18 +48,12 @@ class ConfigManager:
         self._config_cache.clear()
 
 
-# Global instances
-settings = Settings()
+# Global instance
 config_manager = ConfigManager()
 
 
-def get_settings() -> Settings:
-    """Get application settings"""
-    return settings
-
-
 def get_config(key: str = None, default: Any = None) -> Any:
-    """Get configuration value"""
+    """Get configuration value by dot notation key"""
     if key is None:
         return config_manager.load_config()
     return config_manager.get(key, default)
