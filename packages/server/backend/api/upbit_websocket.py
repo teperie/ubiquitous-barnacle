@@ -383,7 +383,7 @@ class UpbitWebSocketClient:
                     logger.debug(
                         f"[TICK-5S] {ticker} | Vol: {volume:.2f} | "
                         f"O:{open_price:.0f} H:{high_price:.0f} L:{low_price:.0f} C:{close_price:.0f} | "
-                        f"Fill: {aggregated.fill_ratio:.1%}"
+                        f"Fill: {aggregated.fill_ratio*100:.1f}%"
                     )
 
         except Exception as e:
