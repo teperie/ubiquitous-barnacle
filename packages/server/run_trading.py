@@ -22,6 +22,8 @@ if sys.platform == "win32":
 # Setup unified logger from config.yaml FIRST (before any other imports)
 from backend.utils.logger import setup_logger
 setup_logger()
+
+# Get logger for this module
 logger = logging.getLogger(__name__)
 
 
