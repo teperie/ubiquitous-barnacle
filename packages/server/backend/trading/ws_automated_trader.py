@@ -313,9 +313,34 @@ class WebSocketAutomatedTrader:
 
                 # Place market buy order via REST API
                 try:
+                    logger.debug(
+                        f"[AutoTrader] Placing buy order: {ticker} | "
+                        f"Size={position_size_krw:.0f} KRW | Volume={volume:.6f} | "
+                        f"Price={entry_price:.0f} | Confidence={pattern_confidence:.2f}"
+                    )
+                    logger.debug(
+                        f"[AutoTrader] Account state before order: "
+                        f"Available={self.account.available_balance:.0f} KRW | "
+                        f"Locked={self.account.locked_balance:.0f} KRW | "
+                        f"Total={self.account.total_balance:.0f} KRW"
+                    )
+
                     order_result = await self.api_client.buy_market_order(ticker, position_size_krw)
 
+                    logger.debug(f"[AutoTrader] Order result: {order_result}")
+
                     if order_result and order_result.get("uuid"):
+                        order_uuid = order_result.get("uuid")
+                        order_side = order_result.get("side", "unknown")
+                        order_state = order_result.get("state", "unknown")
+                        order_trades_count = len(order_result.get("trades", []))
+
+                        logger.debug(
+                            f"[AutoTrader] Order placed successfully: {position_id} | "
+                            f"UUID={order_uuid} | State={order_state} | "
+                            f"Side={order_side} | Trades={order_trades_count}"
+                        )
+
                         position.status = TradeStatus.ENTERED
                         self.positions[position_id] = position
                         self.ticker_positions[ticker].append(position_id)
@@ -323,16 +348,37 @@ class WebSocketAutomatedTrader:
 
                         logger.info(
                             f"[AutoTrader] Entered {ticker} (Pattern {pattern_type}): "
-                            f"Entry={entry_price:.0f}, TP={take_profit:.0f}, SL={stop_loss:.0f}"
+                            f"Entry={entry_price:.0f}, TP={take_profit:.0f}, SL={stop_loss:.0f} | "
+                            f"Size={position_size_krw:.0f} KRW | Vol={volume:.6f}"
+                        )
+                        logger.info(
+                            f"[AutoTrader] Position registered: {position_id} | "
+                            f"Active positions for {ticker}: {len(self.ticker_positions[ticker])} | "
+                            f"Session entries for {ticker}: {self.session_entry_count[ticker]}"
                         )
 
                         return position_id
                     else:
-                        logger.error(f"[AutoTrader] Order failed for {ticker}")
+                        logger.error(
+                            f"[AutoTrader] Order failed for {ticker}: No UUID in response | "
+                            f"Response: {order_result} | Position ID: {position_id}"
+                        )
+                        logger.debug(
+                            f"[AutoTrader] Failed position details: "
+                            f"Size={position_size_krw:.0f} KRW | Price={entry_price:.0f} | "
+                            f"Pattern={pattern_type} | Confidence={pattern_confidence:.2f}"
+                        )
                         return None
 
                 except Exception as e:
-                    logger.error(f"[AutoTrader] Order execution error: {str(e)}")
+                    logger.error(
+                        f"[AutoTrader] Order execution error for {ticker}: {str(e)} | "
+                        f"Position ID: {position_id} | Size: {position_size_krw:.0f} KRW",
+                        exc_info=True
+                    )
+                    logger.debug(
+                        f"[AutoTrader] Order error details: {type(e).__name__}: {str(e)}"
+                    )
                     return None
 
             except Exception as e:
