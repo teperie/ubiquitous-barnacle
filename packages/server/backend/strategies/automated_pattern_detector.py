@@ -120,7 +120,7 @@ class PatternDetector:
         try:
             # Calculate metrics
             current_volume = sum(t.trade_volume for t in recent_ticks)
-            baseline = self.volume_analyzer.get_metrics(ticker).baseline_volume
+            baseline = self.volume_analyzer.get_volume_metrics(ticker).baseline_volume
 
             if baseline <= 0:
                 return None
@@ -196,7 +196,7 @@ class PatternDetector:
             PatternSignal if detected, None otherwise
         """
         try:
-            baseline = self.volume_analyzer.get_metrics(ticker).baseline_volume
+            baseline = self.volume_analyzer.get_volume_metrics(ticker).baseline_volume
             if baseline <= 0:
                 return None
 
@@ -284,7 +284,7 @@ class PatternDetector:
             PatternSignal if detected, None otherwise
         """
         try:
-            baseline = self.volume_analyzer.get_metrics(ticker).baseline_volume
+            baseline = self.volume_analyzer.get_volume_metrics(ticker).baseline_volume
             if baseline <= 0:
                 return None
 
