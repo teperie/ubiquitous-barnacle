@@ -8,6 +8,7 @@ import uuid
 from typing import Optional, Dict
 from datetime import datetime
 
+from backend.utils.config import get_config
 from backend.trading.ws_automated_trader import WebSocketAutomatedTrader
 from backend.trading.auto_trading_orchestrator import AutoTradingOrchestrator
 from backend.trading.trade_analytics import TradeAnalytics, get_trade_analytics
@@ -55,31 +56,30 @@ class AutomatedTradingSystem:
         logger.info("[AutoTradingSystem] Initialized")
 
     def _get_default_coins(self) -> list:
-        """Get default coins to trade from Upbit"""
-        # Limit to top 30 coins - WebSocket stability with too many coins
-        # 225+ coins causes subscription issues
+        """Get default coins to trade from config"""
+        markets_config = get_config("markets", {})
+        max_coins = markets_config.get("max_coins_per_session", 30)
+        exclude_list = markets_config.get("stablecoin_exclusions", [])
+        default_coins = markets_config.get("default_coins", [])
+
+        # If explicit default coins defined in config, use them
+        if default_coins:
+            return default_coins[:max_coins]
+
+        # Otherwise, try to fetch from Upbit
         try:
             import pyupbit
-            # Get all KRW market tickers
             krw_tickers = pyupbit.get_tickers("KRW")
             if krw_tickers:
                 # Exclude stablecoins
-                exclude = ['KRW-USDT', 'KRW-USDC', 'KRW-BUSD', 'KRW-DAI']
-                krw_coins = [t for t in krw_tickers if t not in exclude]
-                # Return top 30 coins only to prevent WebSocket overload
-                return krw_coins[:30]
+                krw_coins = [t for t in krw_tickers if t not in exclude_list]
+                # Return limited coins to prevent WebSocket overload
+                return krw_coins[:max_coins]
         except Exception as e:
             logger.warning(f"[AutoTradingSystem] Failed to fetch coins from pyupbit: {str(e)}")
 
-        # Fallback to popular coins (30 coins)
-        return [
-            "KRW-BTC", "KRW-ETH", "KRW-XRP", "KRW-ADA", "KRW-SOL",
-            "KRW-DOGE", "KRW-AVAX", "KRW-LINK", "KRW-NEAR", "KRW-FIL",
-            "KRW-SAND", "KRW-MANA", "KRW-APE", "KRW-ARB", "KRW-OP",
-            "KRW-ATOM", "KRW-DOT", "KRW-MATIC", "KRW-TRX", "KRW-SHIB",
-            "KRW-PEPE", "KRW-HBAR", "KRW-DYDX", "KRW-ENS", "KRW-BLUR",
-            "KRW-METIS", "KRW-ARKM", "KRW-BNT", "KRW-AERO", "KRW-MKR"
-        ]
+        # Fallback to config default coins
+        return default_coins
 
     async def start_session(
         self,

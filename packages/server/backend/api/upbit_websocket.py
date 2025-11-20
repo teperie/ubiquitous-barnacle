@@ -12,6 +12,8 @@ from collections import defaultdict, deque
 import websockets
 from dataclasses import dataclass
 
+from backend.utils.config import get_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,14 +63,20 @@ class UpbitWebSocketClient:
         self.ws = None
         self.subscribed_tickers: List[str] = []
 
+        # Configuration (load from config.yaml)
+        ws_config = get_config("websocket", {})
+        tick_buffer_size = ws_config.get("tick_buffer_size", 1000)
+        agg_buffer_size = ws_config.get("aggregated_buffer_size", 100)
+        minute_buffer_size = ws_config.get("minute_buffer_size", 240)
+
         # 틱 데이터 버퍼 (각 코인별로 5초 윈도우 내 틱 저장)
-        self.tick_buffer: Dict[str, deque] = defaultdict(lambda: deque(maxlen=1000))
+        self.tick_buffer: Dict[str, deque] = defaultdict(lambda: deque(maxlen=tick_buffer_size))
 
         # 5초 집계 데이터 저장
-        self.aggregated_ticks: Dict[str, deque] = defaultdict(lambda: deque(maxlen=100))
+        self.aggregated_ticks: Dict[str, deque] = defaultdict(lambda: deque(maxlen=agg_buffer_size))
 
         # 1분 OHLCV 데이터 저장 (보조용)
-        self.minute_ohlcv: Dict[str, deque] = defaultdict(lambda: deque(maxlen=240))
+        self.minute_ohlcv: Dict[str, deque] = defaultdict(lambda: deque(maxlen=minute_buffer_size))
 
         # 마지막 5초 윈도우 종료 시간 (각 코인별)
         self.last_window_close: Dict[str, datetime] = {}
@@ -85,6 +93,14 @@ class UpbitWebSocketClient:
         self.reconnect_task: Optional[asyncio.Task] = None
         self.heartbeat_task: Optional[asyncio.Task] = None
         self.receive_task: Optional[asyncio.Task] = None
+
+        # Timeouts and intervals
+        self.ping_interval = ws_config.get("ping_interval", 120)
+        self.heartbeat_interval = ws_config.get("heartbeat_interval", 60)
+        self.reconnect_initial_delay = ws_config.get("reconnect_initial_delay", 5)
+        self.reconnect_max_delay = ws_config.get("reconnect_max_delay", 60)
+        self.aggregation_window = ws_config.get("aggregation_window", 5)
+        self.message_log_threshold = ws_config.get("message_log_threshold", 200)
 
         logger.info("UpbitWebSocketClient initialized")
 

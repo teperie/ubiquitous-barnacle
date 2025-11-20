@@ -6,6 +6,8 @@ Prevents entry into high-risk or unprofitable trading conditions
 import logging
 from typing import Tuple, Dict, Optional
 
+from backend.utils.config import get_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,16 +43,19 @@ class ForbiddenPatternFilter:
 
     def __init__(self):
         """Initialize filter with user-specified thresholds"""
+        # Configuration (load from config.yaml)
+        filter_config = get_config("filter", {})
+
         # Spread validation
-        self.max_spread_pct = 0.003  # 0.3%
+        self.max_spread_pct = filter_config.get("max_spread_pct", 0.003)
 
         # Low cap pump detection
-        self.low_cap_threshold_krw = 1_000_000_000  # 1 billion KRW
-        self.low_cap_max_pump_pct = 0.30  # 30%
+        self.low_cap_threshold_krw = filter_config.get("low_cap_threshold_krw", 1_000_000_000)
+        self.low_cap_max_pump_pct = filter_config.get("low_cap_max_pump_pct", 0.30)
 
         # Volume analysis
-        self.slow_rise_price_change = 0.01  # 1% price move
-        self.slow_rise_min_volume_ratio = 0.5  # Volume must be 50%+ of baseline
+        self.slow_rise_price_change = filter_config.get("slow_rise_price_change", 0.01)
+        self.slow_rise_min_volume_ratio = filter_config.get("slow_rise_min_volume_ratio", 0.5)
 
         logger.info("[ForbiddenFilter] Initialized")
 

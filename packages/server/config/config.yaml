@@ -1,35 +1,22 @@
-# Upbit Trading Bot Configuration
+# Unified Trading System Configuration
+# All application settings centralized here
 
+# ============================================================================
+# SERVER & LOGGING
+# ============================================================================
 server:
   host: 0.0.0.0
   port: 8000
   reload: true
   workers: 1
 
-trading:
-  mode: real  # simulation or real
-  max_trade_amount: 50000  # KRW
-  stop_loss_percent: 5.0
-  take_profit_percent: 10.0
-  trading_fee: 0.0005  # 0.05%
-  min_order_amount: 5000  # Minimum KRW per order
-
-risk_management:
-  max_portfolio_risk: 20.0  # Maximum portfolio risk percentage
-  max_position_size: 30.0  # Maximum single position size percentage
-  max_daily_loss: 10.0  # Maximum daily loss percentage
-
-strategies:
-  enabled: []  # List of enabled strategy names
-  check_interval: 60  # seconds
-
-markets:
-  default_quote: KRW
-  watch_list:
-    - KRW-BTC
-    - KRW-ETH
-    - KRW-XRP
-  blacklist: []
+logging:
+  level: DEBUG  # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  format: "{time:YYYY-MM-DD HH:mm:ss} | {level} | {name}:{function}:{line} | {message}"
+  rotation: "100 MB"
+  retention: "30 days"
+  log_to_file: true
+  log_file: ./data/logs/trading.log
 
 database:
   url: sqlite:///./data/trading.db
@@ -37,14 +24,206 @@ database:
   pool_size: 5
   max_overflow: 10
 
-logging:
-  level: DEBUG
-  format: "{time:YYYY-MM-DD HH:mm:ss} | {level} | {name}:{function}:{line} | {message}"
-  rotation: "100 MB"
-  retention: "30 days"
-  log_to_file: true
-  log_file: ./data/logs/trading.log
+# ============================================================================
+# TRADING PARAMETERS (ws_automated_trader.py)
+# ============================================================================
+trading:
+  mode: real  # simulation or real
 
+  # Position sizing
+  position_size_pct: 0.35  # 30-40% of available balance (35% default)
+
+  # Entry/Exit prices
+  take_profit_pct: [0.005, 0.015]  # 0.5% - 1.5% TP range
+  stop_loss_pct: [-0.007, -0.003]  # -0.7% to -0.3% SL range
+
+  # Position management
+  min_hold_time_seconds: 10     # Minimum hold time
+  max_hold_time_seconds: 40     # Maximum hold time (close if not exited)
+  max_entries_per_coin: 2       # Maximum concurrent positions per ticker
+
+  # Trading hours window (24-hour format)
+  trading_window_start: 9       # 09:00 KST
+  trading_window_end: 17        # 17:00 KST
+
+  # Legacy settings (kept for compatibility)
+  max_trade_amount: 50000       # KRW
+  stop_loss_percent: 5.0        # Legacy
+  take_profit_percent: 10.0     # Legacy
+  trading_fee: 0.0005           # 0.05%
+  min_order_amount: 5000        # Minimum KRW per order
+
+# ============================================================================
+# MARKET & COIN CONFIGURATION (auto_trading_integration.py)
+# ============================================================================
+markets:
+  default_quote: KRW
+
+  # Default coins to trade if none specified
+  default_coins:
+    - KRW-BTC
+    - KRW-ETH
+    - KRW-XRP
+    - KRW-ADA
+    - KRW-SOL
+    - KRW-DOGE
+    - KRW-AVAX
+    - KRW-LINK
+    - KRW-NEAR
+    - KRW-FIL
+    - KRW-SAND
+    - KRW-MANA
+    - KRW-APE
+    - KRW-ARB
+    - KRW-OP
+    - KRW-ATOM
+    - KRW-DOT
+    - KRW-MATIC
+    - KRW-TRX
+    - KRW-SHIB
+    - KRW-PEPE
+    - KRW-HBAR
+    - KRW-DYDX
+    - KRW-ENS
+    - KRW-BLUR
+    - KRW-METIS
+    - KRW-ARKM
+    - KRW-BNT
+    - KRW-AERO
+    - KRW-MKR
+
+  # Coins limit for WebSocket stability (225+ causes issues)
+  max_coins_per_session: 30
+
+  # Stablecoins to exclude from trading
+  stablecoin_exclusions:
+    - KRW-USDT
+    - KRW-USDC
+    - KRW-BUSD
+    - KRW-DAI
+
+  blacklist: []
+
+# ============================================================================
+# WEBSOCKET CONFIGURATION (upbit_websocket.py)
+# ============================================================================
+websocket:
+  # Buffer sizes for tick data
+  tick_buffer_size: 1000         # Max ticks per ticker
+  aggregated_buffer_size: 100    # Max 5-second candles
+  minute_buffer_size: 240        # Max 1-minute candles (4 hours)
+
+  # Timeouts and intervals
+  ping_interval: 120             # Seconds before Upbit server timeout
+  heartbeat_interval: 60         # Seconds between PING messages
+  reconnect_initial_delay: 5     # Initial reconnect wait (seconds)
+  reconnect_max_delay: 60        # Maximum reconnect wait (seconds)
+
+  # Candle aggregation
+  aggregation_window: 5          # Aggregate ticks into 5-second candles
+
+  # Message handling
+  message_log_threshold: 200     # Log full message if < 200 chars
+
+# ============================================================================
+# PATTERN DETECTION CONFIGURATION (automated_pattern_detector.py)
+# ============================================================================
+patterns:
+  # Pattern A: Volume spike with BID strength (most common - 10-50/day)
+  pattern_a:
+    volume_threshold: 1.5        # 1.5x baseline volume
+    fill_ratio: 0.55             # 55% BID execution strength required
+    spread_max: 0.0025           # 0.25% maximum spread
+    price_surge: 0.002           # 0.2% price movement threshold
+    cooldown_seconds: 15         # Seconds before can entry same coin again
+
+  # Pattern B: Pullback with volume (5+ signals/day)
+  pattern_b:
+    volume_threshold: 2.5        # 2.5x 1-minute volume
+    adjustment_range: [-0.016, -0.007]  # -1.6% to -0.7% pullback
+    adjustment_min_time: 15      # Minimum adjustment duration (seconds)
+    adjustment_max_time: 40      # Maximum adjustment duration (seconds)
+    rebreak_threshold: 0.996     # 99.6% of minute high for re-breakout
+
+  # Pattern C: Drop recovery (3-10 signals/day)
+  pattern_c:
+    drop_threshold: -0.02        # -2% drop threshold
+    volume_threshold: 1.8        # 1.8x volume during recovery
+    recovery_threshold: 0.003    # 0.3% V-recovery minimum
+    recovery_time: 15            # Recovery window (seconds)
+
+  # Confidence calculation
+  confidence_max_volume_ratio: 5.0  # 5x volume = max confidence
+
+# ============================================================================
+# VOLUME ANALYZER CONFIGURATION (volume_analyzer.py)
+# ============================================================================
+volume:
+  spike_threshold: 3.0           # 3x baseline = volume spike
+  baseline_window: 300           # Candles for 5-minute baseline (300 = 5 min)
+  min_baseline_samples: 50       # Minimum samples for reliable baseline
+
+  # Pattern confirmation thresholds
+  pattern_a:
+    volume_min: 3.0              # Volume >= 3.0x baseline
+    execution_min: 1.5           # Execution >= 150%
+    volume_max: 5.0              # Confidence ceiling at 5.0x
+    execution_max: 2.0           # Execution max 200%
+
+  pattern_b:
+    volume_min: 3.0              # Volume >= 3.0x baseline
+    rebreak_min: 1.5             # Rebreak >= 150%
+    volume_max: 5.0              # Confidence ceiling
+    rebreak_max: 3.0             # Rebreak max 300%
+
+  pattern_c:
+    volume_min: 2.0              # Volume >= 2.0x baseline
+    volume_max: 4.0              # Confidence ceiling
+
+# ============================================================================
+# FORBIDDEN PATTERN FILTER (forbidden_pattern_filter.py)
+# ============================================================================
+filter:
+  # Spread validation
+  max_spread_pct: 0.003          # 0.3% maximum spread
+
+  # Low market cap pump detection
+  low_cap_threshold_krw: 1000000000  # 1 billion KRW
+  low_cap_max_pump_pct: 0.30     # 30% maximum pump for low cap
+
+  # Slow rise detection
+  slow_rise_price_change: 0.01   # 1% price movement threshold
+  slow_rise_min_volume_ratio: 0.5  # 50% of baseline minimum volume
+
+  # Red candle filter
+  red_candle_volume_threshold: 3.0  # 3x volume spike on red candle
+
+# ============================================================================
+# ORCHESTRATOR & EXIT CONTROL (auto_trading_orchestrator.py, exit_controller.py)
+# ============================================================================
+orchestrator:
+  # Ask/Bid price approximations
+  best_ask_price_markup: 0.001   # 0.1% above close price
+  best_bid_price_markdown: 0.001 # 0.1% below close price
+
+  # Event processing
+  event_loop_interval: 1         # Seconds between background processing
+
+exit:
+  # Position monitoring
+  monitoring_interval: 0.1       # 100ms monitoring loop for exit conditions
+
+# ============================================================================
+# RISK MANAGEMENT (legacy/future use)
+# ============================================================================
+risk_management:
+  max_portfolio_risk: 20.0       # Maximum portfolio risk percentage
+  max_position_size: 30.0        # Maximum single position size percentage
+  max_daily_loss: 10.0           # Maximum daily loss percentage
+
+# ============================================================================
+# NOTIFICATIONS & EVENTS
+# ============================================================================
 notifications:
   enabled: true
   channels:
@@ -57,8 +236,11 @@ notifications:
     - stop_loss_triggered
     - take_profit_triggered
 
+# ============================================================================
+# BACKTESTING (future use)
+# ============================================================================
 backtesting:
   default_start_date: 2024-01-01
   default_end_date: 2024-12-31
-  initial_balance: 1000000  # KRW
+  initial_balance: 1000000       # KRW
   commission: 0.0005

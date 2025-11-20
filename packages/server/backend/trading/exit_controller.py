@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 from typing import Dict, Optional, List
 from enum import Enum
 
+from backend.utils.config import get_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -43,6 +45,10 @@ class ExitController:
         self.ws_client = ws_client
         self.is_monitoring = False
         self.monitoring_task: Optional[asyncio.Task] = None
+
+        # Configuration (load from config.yaml)
+        exit_config = get_config("exit", {})
+        self.monitoring_interval = exit_config.get("monitoring_interval", 0.1)
 
         # Exit history for analytics
         self.exit_history: List[Dict] = []

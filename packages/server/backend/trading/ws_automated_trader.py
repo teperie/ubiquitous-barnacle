@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from collections import defaultdict, deque
 
+from backend.utils.config import get_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -174,16 +176,17 @@ class WebSocketAutomatedTrader:
         self.session_start_time: Optional[datetime] = None
         self.session_entry_count: Dict[str, int] = defaultdict(int)  # ticker -> entry count
 
-        # Configuration (from user requirements)
+        # Configuration (load from config.yaml)
+        trading_config = get_config("trading", {})
         self.config = {
-            "position_size_pct": 0.35,  # 30-40% (35% default)
-            "take_profit_pct": (0.005, 0.015),  # 0.5% - 1.5%
-            "stop_loss_pct": (-0.007, -0.003),  # -0.7% - -0.3%
-            "min_hold_time_seconds": 10,
-            "max_hold_time_seconds": 40,
-            "max_entries_per_coin": 2,
-            "trading_window_start": 9,  # 09:00
-            "trading_window_end": 17,  # 17:00 (can be split into multiple windows)
+            "position_size_pct": trading_config.get("position_size_pct", 0.35),
+            "take_profit_pct": tuple(trading_config.get("take_profit_pct", [0.005, 0.015])),
+            "stop_loss_pct": tuple(trading_config.get("stop_loss_pct", [-0.007, -0.003])),
+            "min_hold_time_seconds": trading_config.get("min_hold_time_seconds", 10),
+            "max_hold_time_seconds": trading_config.get("max_hold_time_seconds", 40),
+            "max_entries_per_coin": trading_config.get("max_entries_per_coin", 2),
+            "trading_window_start": trading_config.get("trading_window_start", 9),
+            "trading_window_end": trading_config.get("trading_window_end", 17),
         }
 
         # Monitoring
@@ -311,6 +314,7 @@ class WebSocketAutomatedTrader:
                     entry_indicators=entry_indicators or {}
                 )
 
+                print(1)
                 # Place market buy order via REST API
                 try:
                     logger.debug(
@@ -324,9 +328,10 @@ class WebSocketAutomatedTrader:
                         f"Locked={self.account.locked_balance:.0f} KRW | "
                         f"Total={self.account.total_balance:.0f} KRW"
                     )
+                    print(2)
 
                     order_result = await self.api_client.buy_market_order(ticker, position_size_krw)
-
+                    print(3)
                     logger.debug(f"[AutoTrader] Order result: {order_result}")
 
                     if order_result and order_result.get("uuid"):

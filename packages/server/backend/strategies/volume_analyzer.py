@@ -7,6 +7,8 @@ from typing import Dict, Optional, List
 from datetime import datetime, timedelta
 from collections import defaultdict, deque
 
+from backend.utils.config import get_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -38,16 +40,17 @@ class VolumeAnalyzer:
         # Volume metrics per ticker
         self.volume_metrics: Dict[str, VolumeMetrics] = defaultdict(VolumeMetrics)
 
+        # Configuration (load from config.yaml)
+        volume_config = get_config("volume", {})
+        self.spike_threshold = volume_config.get("spike_threshold", 3.0)
+        self.baseline_window = volume_config.get("baseline_window", 300)
+        self.min_baseline_samples = volume_config.get("min_baseline_samples", 50)
+
         # Historical volume buffers for baseline calculation
         # ticker -> deque of (timestamp, volume) tuples
         self.volume_history: Dict[str, deque] = defaultdict(
-            lambda: deque(maxlen=300)  # 300 candles = 5 minutes of 1-second candles
+            lambda: deque(maxlen=self.baseline_window)
         )
-
-        # Configuration
-        self.spike_threshold = 3.0  # 3x baseline = spike
-        self.baseline_window = 300  # 5 minutes (300 1-second candles)
-        self.min_baseline_samples = 50  # Need at least 50 samples for reliable baseline
 
         logger.info("[VolumeAnalyzer] Initialized")
 

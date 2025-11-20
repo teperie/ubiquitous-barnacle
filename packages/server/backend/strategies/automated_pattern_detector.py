@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from collections import defaultdict, deque
 
+from backend.utils.config import get_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -64,27 +66,32 @@ class PatternDetector:
         self.pattern_c_lowest: Dict[str, Tuple[datetime, float]] = {}  # (time, price)
         self.pattern_c_drop_start: Dict[str, Tuple[datetime, float]] = {}  # (time, price)
 
-        # Configuration
+        # Configuration (load from config.yaml)
+        patterns_config = get_config("patterns", {})
+        pattern_a = patterns_config.get("pattern_a", {})
+        pattern_b = patterns_config.get("pattern_b", {})
+        pattern_c = patterns_config.get("pattern_c", {})
+
         self.config = {
             # Pattern A - 초단타 매수 추격형 (하루 수십 회)
-            "pattern_a_volume_threshold": 1.5,      # baseline 1.5x (완화: 3.0 -> 1.5)
-            "pattern_a_fill_ratio": 0.55,           # BID 55% 이상 (완화: 0.60 -> 0.55)
-            "pattern_a_spread_max": 0.0025,         # 스프레드 0.25% (완화: 0.002 -> 0.0025)
-            "pattern_a_price_surge": 0.002,         # 가격 변화 0.2% (완화: 0.007 -> 0.002)
-            "pattern_a_cooldown_seconds": 15,       # 쿨다운 15초 (단축: 30 -> 15)
+            "pattern_a_volume_threshold": pattern_a.get("volume_threshold", 1.5),
+            "pattern_a_fill_ratio": pattern_a.get("fill_ratio", 0.55),
+            "pattern_a_spread_max": pattern_a.get("spread_max", 0.0025),
+            "pattern_a_price_surge": pattern_a.get("price_surge", 0.002),
+            "pattern_a_cooldown_seconds": pattern_a.get("cooldown_seconds", 15),
 
             # Pattern B - 풀백 후 브레이크아웃 (하루 5회 이상)
-            "pattern_b_volume_threshold": 2.5,      # 1분 거래량 2.5x (완화: 3.0 -> 2.5)
-            "pattern_b_adjustment_range": (-0.016, -0.007),  # 풀백 -0.7% ~ -1.6% (완화)
-            "pattern_b_adjustment_min_time": 15,    # 최소 15초 (단축: 20 -> 15)
-            "pattern_b_adjustment_max_time": 40,    # 최대 40초 (유지)
-            "pattern_b_rebreak_threshold": 0.996,   # 재돌파 99.6% (완화: 0.995 -> 0.996)
+            "pattern_b_volume_threshold": pattern_b.get("volume_threshold", 2.5),
+            "pattern_b_adjustment_range": tuple(pattern_b.get("adjustment_range", [-0.016, -0.007])),
+            "pattern_b_adjustment_min_time": pattern_b.get("adjustment_min_time", 15),
+            "pattern_b_adjustment_max_time": pattern_b.get("adjustment_max_time", 40),
+            "pattern_b_rebreak_threshold": pattern_b.get("rebreak_threshold", 0.996),
 
             # Pattern C - 급락 후 반등 (하루 3~10회)
-            "pattern_c_drop_threshold": -0.02,      # 낙폭 -2% (완화: -0.03 -> -0.02)
-            "pattern_c_volume_threshold": 1.8,      # 거래량 1.8x (완화: 2.0 -> 1.8)
-            "pattern_c_recovery_threshold": 0.003,  # 회복 0.3% (완화: 0.005 -> 0.003)
-            "pattern_c_recovery_time": 15,          # 시간 15초 (확대: 10 -> 15)
+            "pattern_c_drop_threshold": pattern_c.get("drop_threshold", -0.02),
+            "pattern_c_volume_threshold": pattern_c.get("volume_threshold", 1.8),
+            "pattern_c_recovery_threshold": pattern_c.get("recovery_threshold", 0.003),
+            "pattern_c_recovery_time": pattern_c.get("recovery_time", 15),
         }
 
         logger.info("[PatternDetector] Initialized")
