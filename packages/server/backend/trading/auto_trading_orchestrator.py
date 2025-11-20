@@ -199,7 +199,7 @@ class AutoTradingOrchestrator:
     async def _detect_signals(self, ticker: str, agg_tick, latest_ticks):
         """Detect Pattern A, B, or C signals"""
         try:
-            # Try Pattern A first (most common)
+            # Try Pattern A first (most common - 10~50 signals/day)
             signal = await self.pattern_detector.detect_pattern_a(
                 ticker=ticker,
                 current_price=agg_tick.close_price,
@@ -213,8 +213,25 @@ class AutoTradingOrchestrator:
             if signal:
                 return signal
 
-            # Pattern B and C detection would go here
-            # (Similar structure, different conditions)
+            # Try Pattern B (pullback pattern - 5+ signals/day)
+            signal = await self.pattern_detector.detect_pattern_b(
+                ticker=ticker,
+                current_price=agg_tick.close_price,
+                recent_ticks=latest_ticks,
+            )
+
+            if signal:
+                return signal
+
+            # Try Pattern C (drop recovery pattern - 3~10 signals/day)
+            signal = await self.pattern_detector.detect_pattern_c(
+                ticker=ticker,
+                current_price=agg_tick.close_price,
+                recent_ticks=latest_ticks,
+            )
+
+            if signal:
+                return signal
 
             return None
 
