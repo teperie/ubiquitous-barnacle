@@ -122,6 +122,9 @@ class AutoTradingOrchestrator:
 
             ticker = agg_tick.ticker
 
+            # DEBUG: Log aggregated tick reception
+            logger.debug(f"[AGG_TICK] {ticker} | O:{agg_tick.open_price} H:{agg_tick.high_price} L:{agg_tick.low_price} C:{agg_tick.close_price} V:{agg_tick.volume}")
+
             # Update volume metrics
             self.volume_analyzer.update_volume(ticker, agg_tick.volume)
 
@@ -141,17 +144,25 @@ class AutoTradingOrchestrator:
         3. Execute entry if signal detected
         """
         try:
+            # DEBUG: Log pattern processing start
+            logger.debug(f"[PATTERN_PROC_START] {ticker}")
+
             # Check if we can trade this ticker
             if not self.trader.can_trade():
+                logger.debug(f"[PATTERN_SKIP] {ticker}: Cannot trade (trader blocked)")
                 return
 
             if not self.trader.can_enter_ticker(ticker):
+                logger.debug(f"[PATTERN_SKIP] {ticker}: Cannot enter ticker (position limit)")
                 return
 
             # Get orderbook data for validation
             latest_ticks = self.ws_client.get_latest_ticks(ticker, count=5)
             if not latest_ticks:
+                logger.debug(f"[PATTERN_SKIP] {ticker}: No latest ticks available")
                 return
+
+            logger.debug(f"[PATTERN_TICKS] {ticker}: Got {len(latest_ticks)} ticks")
 
             # 1. Forbidden pattern check
             spread = self._calculate_spread(latest_ticks)
@@ -170,16 +181,19 @@ class AutoTradingOrchestrator:
             )
 
             if not forbidden_result.is_allowed:
-                logger.debug(f"[Orchestrator] {ticker}: Forbidden - {forbidden_result.reason}")
+                logger.debug(f"[PATTERN_FORBIDDEN] {ticker}: {forbidden_result.reason}")
                 return
+
+            logger.debug(f"[PATTERN_ALLOWED] {ticker}: Forbidden check passed")
 
             # 2. Pattern detection
             signal = await self._detect_signals(ticker, agg_tick, latest_ticks)
 
             if signal:
-                logger.info(f"[Orchestrator] {signal}")
+                logger.info(f"[PATTERN_DETECTED] {signal}")
 
                 # 3. Execute entry
+                logger.debug(f"[ENTRY_ATTEMPT] {ticker} at {signal.entry_price}")
                 position_id = await self.trader.enter_position(
                     ticker=ticker,
                     pattern_type=signal.pattern_type,
@@ -189,17 +203,24 @@ class AutoTradingOrchestrator:
                 )
 
                 if position_id:
-                    logger.info(f"[Orchestrator] Position opened: {position_id}")
+                    logger.info(f"[ENTRY_SUCCESS] Position opened: {position_id}")
                     # Pattern detector will reset state after entry
                     self.pattern_detector.reset_pattern_state(ticker, signal.pattern_type)
+                else:
+                    logger.warning(f"[ENTRY_FAILED] {ticker}: No position_id returned")
+            else:
+                logger.debug(f"[PATTERN_NONE] {ticker}: No pattern detected")
 
         except Exception as e:
-            logger.error(f"[Orchestrator] Pattern processing error for {ticker}: {str(e)}")
+            logger.error(f"[ORCHESTRATOR_ERROR] {ticker}: {str(e)}", exc_info=True)
 
     async def _detect_signals(self, ticker: str, agg_tick, latest_ticks):
         """Detect Pattern A, B, or C signals"""
         try:
+            logger.debug(f"[SIGNAL_DETECT_START] {ticker} | Price:{agg_tick.close_price}")
+
             # Try Pattern A first (most common - 10~50 signals/day)
+            logger.debug(f"[SIGNAL_CHECK_A] {ticker}")
             signal = await self.pattern_detector.detect_pattern_a(
                 ticker=ticker,
                 current_price=agg_tick.close_price,
@@ -211,9 +232,11 @@ class AutoTradingOrchestrator:
             )
 
             if signal:
+                logger.debug(f"[SIGNAL_FOUND_A] {ticker}: {signal}")
                 return signal
 
             # Try Pattern B (pullback pattern - 5+ signals/day)
+            logger.debug(f"[SIGNAL_CHECK_B] {ticker}")
             signal = await self.pattern_detector.detect_pattern_b(
                 ticker=ticker,
                 current_price=agg_tick.close_price,
@@ -221,9 +244,11 @@ class AutoTradingOrchestrator:
             )
 
             if signal:
+                logger.debug(f"[SIGNAL_FOUND_B] {ticker}: {signal}")
                 return signal
 
             # Try Pattern C (drop recovery pattern - 3~10 signals/day)
+            logger.debug(f"[SIGNAL_CHECK_C] {ticker}")
             signal = await self.pattern_detector.detect_pattern_c(
                 ticker=ticker,
                 current_price=agg_tick.close_price,
@@ -231,12 +256,14 @@ class AutoTradingOrchestrator:
             )
 
             if signal:
+                logger.debug(f"[SIGNAL_FOUND_C] {ticker}: {signal}")
                 return signal
 
+            logger.debug(f"[SIGNAL_NONE] {ticker}: All patterns checked, none triggered")
             return None
 
         except Exception as e:
-            logger.debug(f"[Orchestrator] Signal detection error: {str(e)}")
+            logger.error(f"[SIGNAL_ERROR] {ticker}: {str(e)}", exc_info=True)
             return None
 
     def _calculate_spread(self, ticks) -> float:

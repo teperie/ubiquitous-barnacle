@@ -43,8 +43,8 @@ trading:
   max_entries_per_coin: 2       # Maximum concurrent positions per ticker
 
   # Trading hours window (24-hour format)
-  trading_window_start: 9       # 09:00 KST
-  trading_window_end: 17        # 17:00 KST
+  trading_window_start: 0       # 00:00 KST (24-hour trading enabled)
+  trading_window_end: 24        # 24:00 KST (24-hour trading enabled)
 
   # Legacy settings (kept for compatibility)
   max_trade_amount: 50000       # KRW
