@@ -314,7 +314,6 @@ class WebSocketAutomatedTrader:
                     entry_indicators=entry_indicators or {}
                 )
 
-                print(1)
                 # Place market buy order via REST API
                 try:
                     logger.debug(
@@ -328,10 +327,8 @@ class WebSocketAutomatedTrader:
                         f"Locked={self.account.locked_balance:.0f} KRW | "
                         f"Total={self.account.total_balance:.0f} KRW"
                     )
-                    print(2)
 
                     order_result = await self.api_client.buy_market_order(ticker, position_size_krw)
-                    print(3)
                     logger.debug(f"[AutoTrader] Order result: {order_result}")
 
                     if order_result and order_result.get("uuid"):

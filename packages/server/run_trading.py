@@ -19,15 +19,9 @@ if sys.platform == "win32":
     except:
         pass
 
-# Logging setup
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler('trading.log', encoding='utf-8'),
-        logging.StreamHandler(sys.stdout)
-    ]
-)
+# Setup unified logger from config.yaml FIRST (before any other imports)
+from backend.utils.logger import setup_logger
+setup_logger()
 logger = logging.getLogger(__name__)
 
 
