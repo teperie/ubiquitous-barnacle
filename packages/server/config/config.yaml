@@ -142,7 +142,7 @@ patterns:
   pattern_a:
     volume_threshold: 1.2        # 1.2x baseline volume (was 1.5x) - more lenient
     fill_ratio: 0.45             # 45% BID execution strength (was 55%) - more lenient
-    spread_max: 0.005            # 0.5% maximum spread (was 0.25%) - more lenient
+    # NOTE: spread_max is controlled by filter.max_spread_pct in forbidden pattern filter
     price_surge: 0.001           # 0.1% price movement threshold (was 0.2%) - more lenient
     cooldown_seconds: 10         # 10 seconds cooldown (was 15) - more frequent signals
 

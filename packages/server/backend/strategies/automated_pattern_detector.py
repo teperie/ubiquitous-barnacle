@@ -76,7 +76,7 @@ class PatternDetector:
             # Pattern A - 초단타 매수 추격형 (하루 수십 회)
             "pattern_a_volume_threshold": pattern_a.get("volume_threshold", 1.5),
             "pattern_a_fill_ratio": pattern_a.get("fill_ratio", 0.55),
-            "pattern_a_spread_max": pattern_a.get("spread_max", 0.0025),
+            # Spread validation is delegated to ForbiddenPatternFilter
             "pattern_a_price_surge": pattern_a.get("price_surge", 0.002),
             "pattern_a_cooldown_seconds": pattern_a.get("cooldown_seconds", 15),
 
@@ -101,7 +101,7 @@ class PatternDetector:
         ticker: str,
         current_price: float,
         recent_ticks: List,  # Latest ticks from WebSocket
-        ask_bid_data: Dict,  # Orderbook data for spread
+        ask_bid_data: Dict = None,  # Deprecated: spread validation moved to ForbiddenPatternFilter
     ) -> Optional[PatternSignal]:
         """
         Detect Pattern A: 초단타 매수 추격형 (하루 수십 회)
@@ -138,10 +138,8 @@ class PatternDetector:
             if volume_ratio < self.config["pattern_a_volume_threshold"]:
                 return None
 
-            # Spread check
-            spread = self._calculate_spread(ask_bid_data)
-            if spread > self.config["pattern_a_spread_max"]:
-                return None
+            # Note: Spread validation is delegated to ForbiddenPatternFilter
+            # This ensures consistent spread thresholds across all patterns
 
             # Fill ratio check (execution strength)
             bid_volume = sum(t.trade_volume for t in recent_ticks if t.ask_bid == "BID")
@@ -170,10 +168,9 @@ class PatternDetector:
                 indicators={
                     "volume_ratio": volume_ratio,
                     "fill_ratio": fill_ratio,
-                    "spread": spread,
                     "price_surge": price_surge,
                 },
-                reason=f"Vol {volume_ratio:.1f}x, Fill {fill_ratio:.1%}, Spread {spread:.3%}, Price +{price_surge:.2%}"
+                reason=f"Vol {volume_ratio:.1f}x, Fill {fill_ratio:.1%}, Price +{price_surge:.2%}"
             )
 
         except Exception as e:
