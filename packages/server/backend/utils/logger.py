@@ -77,13 +77,14 @@ def setup_logger():
         log_path = Path(log_file)
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Use RotatingFileHandler for log rotation
+        # Use RotatingFileHandler for log rotation with delay
         from logging.handlers import RotatingFileHandler
         file_handler = RotatingFileHandler(
             log_file,
             maxBytes=100*1024*1024,  # 100 MB
-            backupCount=10,
-            encoding='utf-8'
+            backupCount=5,
+            encoding='utf-8',
+            delay=True  # Delay file opening until first write
         )
         file_handler.setLevel(log_level)
         file_handler.setFormatter(formatter)

@@ -235,12 +235,22 @@ class AutoTradingOrchestrator:
                 logger.debug(f"[SIGNAL_FOUND_A] {ticker}: {signal}")
                 return signal
 
+            # Calculate metrics from latest_ticks for Pattern B and C
+            minute_high = max((t.trade_price for t in latest_ticks), default=agg_tick.close_price)
+            minute_volume = sum(t.trade_volume for t in latest_ticks)
+            lowest_price = min((t.trade_price for t in latest_ticks), default=agg_tick.close_price)
+
             # Try Pattern B (pullback pattern - 5+ signals/day)
             logger.debug(f"[SIGNAL_CHECK_B] {ticker}")
             signal = await self.pattern_detector.detect_pattern_b(
                 ticker=ticker,
                 current_price=agg_tick.close_price,
-                recent_ticks=latest_ticks,
+                minute_high=minute_high,
+                minute_volume=minute_volume,
+                orderbook_data={
+                    "total_bid_size": 1,  # Placeholder
+                    "total_ask_size": 1,  # Placeholder
+                },
             )
 
             if signal:
@@ -252,7 +262,8 @@ class AutoTradingOrchestrator:
             signal = await self.pattern_detector.detect_pattern_c(
                 ticker=ticker,
                 current_price=agg_tick.close_price,
-                recent_ticks=latest_ticks,
+                lowest_price=lowest_price,
+                latest_volume=minute_volume,
             )
 
             if signal:

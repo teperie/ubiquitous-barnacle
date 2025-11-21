@@ -60,40 +60,40 @@ markets:
   default_quote: KRW
 
   # Default coins to trade if none specified
-  default_coins:
-    - KRW-BTC
-    - KRW-ETH
-    - KRW-XRP
-    - KRW-ADA
-    - KRW-SOL
-    - KRW-DOGE
-    - KRW-AVAX
-    - KRW-LINK
-    - KRW-NEAR
-    - KRW-FIL
-    - KRW-SAND
-    - KRW-MANA
-    - KRW-APE
-    - KRW-ARB
-    - KRW-OP
-    - KRW-ATOM
-    - KRW-DOT
-    - KRW-MATIC
-    - KRW-TRX
-    - KRW-SHIB
-    - KRW-PEPE
-    - KRW-HBAR
-    - KRW-DYDX
-    - KRW-ENS
-    - KRW-BLUR
-    - KRW-METIS
-    - KRW-ARKM
-    - KRW-BNT
-    - KRW-AERO
-    - KRW-MKR
+  # default_coins:
+  #   - KRW-BTC
+  #   - KRW-ETH
+  #   - KRW-XRP
+  #   - KRW-ADA
+  #   - KRW-SOL
+  #   - KRW-DOGE
+  #   - KRW-AVAX
+  #   - KRW-LINK
+  #   - KRW-NEAR
+  #   - KRW-FIL
+  #   - KRW-SAND
+  #   - KRW-MANA
+  #   - KRW-APE
+  #   - KRW-ARB
+  #   - KRW-OP
+  #   - KRW-ATOM
+  #   - KRW-DOT
+  #   - KRW-MATIC
+  #   - KRW-TRX
+  #   - KRW-SHIB
+  #   - KRW-PEPE
+  #   - KRW-HBAR
+  #   - KRW-DYDX
+  #   - KRW-ENS
+  #   - KRW-BLUR
+  #   - KRW-METIS
+  #   - KRW-ARKM
+  #   - KRW-BNT
+  #   - KRW-AERO
+  #   - KRW-MKR
 
   # Coins limit for WebSocket stability (225+ causes issues)
-  max_coins_per_session: 30
+  max_coins_per_session: 50
 
   # Stablecoins to exclude from trading
   stablecoin_exclusions:
