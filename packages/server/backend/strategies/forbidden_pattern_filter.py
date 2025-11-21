@@ -53,6 +53,9 @@ class ForbiddenPatternFilter:
         self.low_cap_threshold_krw = filter_config.get("low_cap_threshold_krw", 1_000_000_000)
         self.low_cap_max_pump_pct = filter_config.get("low_cap_max_pump_pct", 0.30)
 
+        # Red candle volume threshold
+        self.red_candle_volume_threshold = filter_config.get("red_candle_volume_threshold", 3.0)
+
         # Volume analysis
         self.slow_rise_price_change = filter_config.get("slow_rise_price_change", 0.01)
         self.slow_rise_min_volume_ratio = filter_config.get("slow_rise_min_volume_ratio", 0.5)
@@ -145,7 +148,7 @@ class ForbiddenPatternFilter:
 
         volume_ratio = candle_volume / avg_volume if avg_volume > 0 else 0
 
-        if volume_ratio >= 3.0:  # 3x volume spike on red candle
+        if volume_ratio >= self.red_candle_volume_threshold:
             reason = (
                 f"Red candle volume spike (distribution): "
                 f"Volume {volume_ratio:.1f}x baseline - HIGH RISK"
