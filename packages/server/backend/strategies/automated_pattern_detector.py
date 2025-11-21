@@ -119,23 +119,30 @@ class PatternDetector:
         # Cooldown check (prevent duplicate entries)
         last_entry = self.pattern_a_last_entry.get(ticker)
         if last_entry and (datetime.now() - last_entry).total_seconds() < self.config["pattern_a_cooldown_seconds"]:
+            logger.debug(f"[PATTERN_A] {ticker}: Cooldown in effect")
             return None
 
-        if not recent_ticks or len(recent_ticks) < 5:
+        # Require minimum 2 raw ticks for detection
+        if not recent_ticks or len(recent_ticks) < 2:
+            logger.debug(f"[PATTERN_A] {ticker}: Insufficient ticks ({len(recent_ticks) if recent_ticks else 0})")
             return None
 
         try:
-            # Calculate metrics
+            # Calculate metrics from raw ticks
             current_volume = sum(t.trade_volume for t in recent_ticks)
             baseline = self.volume_analyzer.get_volume_metrics(ticker).baseline_volume
 
+            # If baseline is not yet established, use current volume as approximation
+            # This allows pattern detection during startup when baseline hasn't accumulated enough data
             if baseline <= 0:
-                return None
+                baseline = current_volume * 0.8  # Assume baseline is 80% of current (slightly relaxed)
+                logger.debug(f"[PATTERN_A] {ticker}: Using estimated baseline {baseline:.0f}")
 
-            volume_ratio = current_volume / baseline
+            volume_ratio = current_volume / baseline if baseline > 0 else 1.0
 
             # Volume check
             if volume_ratio < self.config["pattern_a_volume_threshold"]:
+                logger.debug(f"[PATTERN_A] {ticker}: Volume {volume_ratio:.2f}x < {self.config['pattern_a_volume_threshold']:.2f}x")
                 return None
 
             # Note: Spread validation is delegated to ForbiddenPatternFilter
@@ -146,6 +153,7 @@ class PatternDetector:
             fill_ratio = bid_volume / current_volume if current_volume > 0 else 0
 
             if fill_ratio < self.config["pattern_a_fill_ratio"]:
+                logger.debug(f"[PATTERN_A] {ticker}: Fill ratio {fill_ratio:.2%} < {self.config['pattern_a_fill_ratio']:.2%}")
                 return None
 
             # Price surge check
@@ -153,6 +161,7 @@ class PatternDetector:
             price_surge = (current_price - first_price) / first_price if first_price > 0 else 0
 
             if price_surge < self.config["pattern_a_price_surge"]:
+                logger.debug(f"[PATTERN_A] {ticker}: Price surge {price_surge:.4f} < {self.config['pattern_a_price_surge']:.4f}")
                 return None
 
             # All checks passed

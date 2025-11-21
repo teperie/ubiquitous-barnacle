@@ -156,13 +156,14 @@ class AutoTradingOrchestrator:
                 logger.debug(f"[PATTERN_SKIP] {ticker}: Cannot enter ticker (position limit)")
                 return
 
-            # Get orderbook data for validation
-            latest_ticks = self.ws_client.get_latest_ticks(ticker, count=5)
+            # Get recent raw ticks for pattern detection
+            # Raw ticks are used for immediate responsiveness
+            latest_ticks = self.ws_client.get_latest_ticks(ticker, count=10)
             if not latest_ticks:
-                logger.debug(f"[PATTERN_SKIP] {ticker}: No latest ticks available")
+                logger.debug(f"[PATTERN_SKIP] {ticker}: No ticks available")
                 return
 
-            logger.debug(f"[PATTERN_TICKS] {ticker}: Got {len(latest_ticks)} ticks")
+            logger.debug(f"[PATTERN_TICKS] {ticker}: Got {len(latest_ticks)} raw ticks")
 
             # 1. Forbidden pattern check
             spread = self._calculate_spread(latest_ticks)
@@ -235,7 +236,7 @@ class AutoTradingOrchestrator:
                 logger.debug(f"[SIGNAL_FOUND_A] {ticker}: {signal}")
                 return signal
 
-            # Calculate metrics from latest_ticks for Pattern B and C
+            # Calculate metrics from latest_ticks (raw ticks) for Pattern B and C
             minute_high = max((t.trade_price for t in latest_ticks), default=agg_tick.close_price)
             minute_volume = sum(t.trade_volume for t in latest_ticks)
             lowest_price = min((t.trade_price for t in latest_ticks), default=agg_tick.close_price)
