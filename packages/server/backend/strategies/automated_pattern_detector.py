@@ -122,9 +122,9 @@ class PatternDetector:
             logger.debug(f"[PATTERN_A] {ticker}: Cooldown in effect")
             return None
 
-        # Require minimum 2 raw ticks for detection
-        if not recent_ticks or len(recent_ticks) < 2:
-            logger.debug(f"[PATTERN_A] {ticker}: Insufficient ticks ({len(recent_ticks) if recent_ticks else 0})")
+        # Require minimum 1 raw tick for detection (works during startup)
+        if not recent_ticks or len(recent_ticks) < 1:
+            logger.debug(f"[PATTERN_A] {ticker}: No ticks available")
             return None
 
         try:

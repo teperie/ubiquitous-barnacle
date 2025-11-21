@@ -146,6 +146,11 @@ class AccountState:
                 self.total_balance = self.available_balance + self.locked_balance
                 break
 
+        # TEST MODE: If balance is 0, set mock balance for testing
+        if self.available_balance <= 0:
+            self.available_balance = 1_000_000  # Mock 1M KRW for testing
+            self.total_balance = self.available_balance + self.locked_balance
+
 
 class WebSocketAutomatedTrader:
     """Core automated trading engine"""
@@ -163,6 +168,9 @@ class WebSocketAutomatedTrader:
 
         # Account state
         self.account = AccountState()
+        # TEST MODE: Set mock balance for testing when no API balance available
+        self.account.available_balance = 1_000_000  # Mock 1M KRW for testing
+        self.account.total_balance = 1_000_000
 
         # Positions
         self.positions: Dict[str, Position] = {}  # position_id -> Position
@@ -328,8 +336,16 @@ class WebSocketAutomatedTrader:
                         f"Total={self.account.total_balance:.0f} KRW"
                     )
 
-                    order_result = await self.api_client.buy_market_order(ticker, position_size_krw)
-                    logger.debug(f"[AutoTrader] Order result: {order_result}")
+                    # TEST MODE: Comment out actual buy order
+                    # order_result = await self.api_client.buy_market_order(ticker, position_size_krw)
+                    # For testing, create a mock successful order result
+                    order_result = {
+                        "uuid": f"mock-{position_id}",
+                        "side": "bid",
+                        "state": "done",
+                        "trades": [{"amount": volume, "price": entry_price}]
+                    }
+                    logger.debug(f"[AutoTrader] Order result (MOCK): {order_result}")
 
                     if order_result and order_result.get("uuid"):
                         order_uuid = order_result.get("uuid")
