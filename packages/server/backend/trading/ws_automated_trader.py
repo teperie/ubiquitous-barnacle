@@ -144,12 +144,11 @@ class AccountState:
                 self.available_balance = asset.get("balance", 0.0)
                 self.locked_balance = asset.get("locked", 0.0)
                 self.total_balance = self.available_balance + self.locked_balance
+                logger.info(
+                    f"[ACCOUNT_UPDATE] Balance: Available={self.available_balance:,.0f} KRW | "
+                    f"Locked={self.locked_balance:,.0f} KRW | Total={self.total_balance:,.0f} KRW"
+                )
                 break
-
-        # TEST MODE: If balance is 0, set mock balance for testing
-        if self.available_balance <= 0:
-            self.available_balance = 1_000_000  # Mock 1M KRW for testing
-            self.total_balance = self.available_balance + self.locked_balance
 
 
 class WebSocketAutomatedTrader:
@@ -166,11 +165,8 @@ class WebSocketAutomatedTrader:
         self.ws_client = ws_client
         self.api_client = upbit_api_client
 
-        # Account state
+        # Account state (will be populated from Upbit API)
         self.account = AccountState()
-        # TEST MODE: Set mock balance for testing when no API balance available
-        self.account.available_balance = 1_000_000  # Mock 1M KRW for testing
-        self.account.total_balance = 1_000_000
 
         # Positions
         self.positions: Dict[str, Position] = {}  # position_id -> Position
@@ -186,16 +182,27 @@ class WebSocketAutomatedTrader:
 
         # Configuration (load from config.yaml)
         trading_config = get_config("trading", {})
+
+        # Helper function to ensure list values for tuple conversion
+        def ensure_list(value, default):
+            """Ensure value is a list (not a single scalar)"""
+            if isinstance(value, (list, tuple)):
+                return value
+            return default
+
         self.config = {
+            "mode": trading_config.get("mode", "simulation"),  # simulation or real
             "position_size_pct": trading_config.get("position_size_pct", 0.35),
-            "take_profit_pct": tuple(trading_config.get("take_profit_pct", [0.005, 0.015])),
-            "stop_loss_pct": tuple(trading_config.get("stop_loss_pct", [-0.007, -0.003])),
+            "take_profit_pct": tuple(ensure_list(trading_config.get("take_profit_pct"), [0.005, 0.015])),
+            "stop_loss_pct": tuple(ensure_list(trading_config.get("stop_loss_pct"), [-0.007, -0.003])),
             "min_hold_time_seconds": trading_config.get("min_hold_time_seconds", 10),
             "max_hold_time_seconds": trading_config.get("max_hold_time_seconds", 40),
             "max_entries_per_coin": trading_config.get("max_entries_per_coin", 2),
             "trading_window_start": trading_config.get("trading_window_start", 9),
             "trading_window_end": trading_config.get("trading_window_end", 17),
         }
+
+        logger.debug(f"[AutoTrader] Config loaded: take_profit_pct={self.config['take_profit_pct']}, stop_loss_pct={self.config['stop_loss_pct']}")
 
         # Monitoring
         self.is_running = False
@@ -252,7 +259,10 @@ class WebSocketAutomatedTrader:
         """Calculate position size based on available balance"""
         position_size = self.account.available_balance * self.config["position_size_pct"]
 
-        logger.debug(f"[AutoTrader] Position size: {position_size:.0f} KRW (balance: {self.account.available_balance:.0f})")
+        logger.info(
+            f"[POSITION_SIZE] Calculated: {position_size:,.0f} KRW "
+            f"(Balance: {self.account.available_balance:,.0f} KRW × {self.config['position_size_pct']*100:.0f}%)"
+        )
         return position_size
 
     def calculate_tp_sl_prices(
@@ -261,8 +271,15 @@ class WebSocketAutomatedTrader:
         pattern_type: str = "A"
     ) -> Tuple[float, float]:
         """Calculate take profit and stop loss prices"""
-        tp_min, tp_max = self.config["take_profit_pct"]
-        sl_min, sl_max = self.config["stop_loss_pct"]
+        try:
+            tp_min, tp_max = self.config["take_profit_pct"]
+            sl_min, sl_max = self.config["stop_loss_pct"]
+        except (ValueError, TypeError) as e:
+            logger.error(
+                f"[AutoTrader] Config error - take_profit_pct={self.config['take_profit_pct']}, "
+                f"stop_loss_pct={self.config['stop_loss_pct']}: {e}"
+            )
+            raise
 
         # Default to middle of range (can be adjusted per pattern)
         tp_pct = (tp_min + tp_max) / 2  # 1.0%
@@ -297,12 +314,40 @@ class WebSocketAutomatedTrader:
 
         async with self.lock:
             try:
+                # Validate entry_price first
+                if not entry_price or entry_price <= 0:
+                    logger.error(
+                        f"[AutoTrader] Invalid entry price for {ticker}: {entry_price} | "
+                        f"Pattern: {pattern_type} | Skipping entry"
+                    )
+                    return None
+
                 position_size_krw = self.calculate_position_size()
+
+                # Check minimum order amount (Upbit typically requires 5,000 KRW minimum)
+                min_order_krw = 5000
+                if position_size_krw < min_order_krw:
+                    logger.warning(
+                        f"[AutoTrader] Position size too small for {ticker}: "
+                        f"{position_size_krw:,.0f} KRW < {min_order_krw:,.0f} KRW minimum"
+                    )
+                    return None
+
                 if position_size_krw <= 0:
                     logger.warning("[AutoTrader] Insufficient balance")
                     return None
 
                 volume = position_size_krw / entry_price
+
+                # Validate calculated volume
+                if volume <= 0 or volume > 1000000:  # Sanity check - crypto positions shouldn't be > 1M coins
+                    logger.error(
+                        f"[AutoTrader] Invalid calculated volume for {ticker}: {volume:.6f} | "
+                        f"Position size: {position_size_krw:,.0f} KRW | Entry price: {entry_price:.0f} | "
+                        f"Skipping entry"
+                    )
+                    return None
+
                 take_profit, stop_loss = self.calculate_tp_sl_prices(entry_price, pattern_type)
 
                 # Create position record
@@ -324,40 +369,120 @@ class WebSocketAutomatedTrader:
 
                 # Place market buy order via REST API
                 try:
-                    logger.debug(
-                        f"[AutoTrader] Placing buy order: {ticker} | "
-                        f"Size={position_size_krw:.0f} KRW | Volume={volume:.6f} | "
-                        f"Price={entry_price:.0f} | Confidence={pattern_confidence:.2f}"
+                    logger.info(
+                        f"[ORDER_DETAILS] {ticker} | "
+                        f"Size={position_size_krw:,.0f} KRW | Volume={volume:.6f} | "
+                        f"Price={entry_price:,.0f} | Confidence={pattern_confidence:.2f}"
                     )
-                    logger.debug(
-                        f"[AutoTrader] Account state before order: "
-                        f"Available={self.account.available_balance:.0f} KRW | "
-                        f"Locked={self.account.locked_balance:.0f} KRW | "
-                        f"Total={self.account.total_balance:.0f} KRW"
+                    logger.info(
+                        f"[ACCOUNT_STATE] Available={self.account.available_balance:,.0f} KRW | "
+                        f"Locked={self.account.locked_balance:,.0f} KRW | "
+                        f"Total={self.account.total_balance:,.0f} KRW"
                     )
 
-                    # TEST MODE: Comment out actual buy order
-                    # order_result = await self.api_client.buy_market_order(ticker, position_size_krw)
-                    # For testing, create a mock successful order result
-                    order_result = {
-                        "uuid": f"mock-{position_id}",
-                        "side": "bid",
-                        "state": "done",
-                        "trades": [{"amount": volume, "price": entry_price}]
-                    }
-                    logger.debug(f"[AutoTrader] Order result (MOCK): {order_result}")
+                    # Place buy order (real or simulation mode)
+                    if self.config["mode"] == "real":
+                        logger.info(f"[MODE] REAL TRADING - Placing actual order")
+                        order_result = self.api_client.buy_market_order(ticker, position_size_krw)
+                        if order_result:
+                            logger.info(f"[BUY] Order placed successfully: {ticker} {position_size_krw:.0f} KRW")
+                        else:
+                            logger.error(f"[BUY] Order failed for {ticker}: API returned None")
+                    else:
+                        logger.info(f"[MODE] SIMULATION MODE - Mock order created")
+                        # Create mock order for simulation
+                        order_result = {
+                            "uuid": f"sim-{position_id}",
+                            "side": "bid",
+                            "state": "done",
+                            "trades": [{"amount": volume, "price": entry_price}]
+                        }
+                        logger.info(f"[BUY] Simulation: {ticker} {position_size_krw:.0f} KRW (Mock order)")
 
                     if order_result and order_result.get("uuid"):
                         order_uuid = order_result.get("uuid")
                         order_side = order_result.get("side", "unknown")
                         order_state = order_result.get("state", "unknown")
-                        order_trades_count = len(order_result.get("trades", []))
+                        order_trades = order_result.get("trades", [])
+                        order_trades_count = len(order_trades)
 
-                        logger.debug(
-                            f"[AutoTrader] Order placed successfully: {position_id} | "
+                        # Extract actual filled volume from trades
+                        actual_filled_volume = sum([float(t.get("amount", 0)) for t in order_trades])
+                        actual_filled_amount = sum([float(t.get("funds", 0)) for t in order_trades])
+
+                        logger.info(
+                            f"[BUY_RESPONSE] Order placed: {position_id} | "
                             f"UUID={order_uuid} | State={order_state} | "
                             f"Side={order_side} | Trades={order_trades_count}"
                         )
+
+                        # Log detailed trade data
+                        for i, trade in enumerate(order_trades):
+                            logger.debug(
+                                f"[BUY_TRADE] Trade {i+1}/{order_trades_count}: "
+                                f"Amount={trade.get('amount', 0)} | Funds={trade.get('funds', 0)} | Price={trade.get('price', 0)}"
+                            )
+
+                        # Update position with actual filled volume
+                        if actual_filled_volume > 0:
+                            position.volume = actual_filled_volume
+                            logger.info(
+                                f"[FILL] Extracted volume from trades: {actual_filled_volume:.6f} coins | "
+                                f"Amount paid: {actual_filled_amount:,.0f} KRW | "
+                                f"Calculated volume was: {volume:.6f}"
+                            )
+                        else:
+                            logger.warning(
+                                f"[FILL] No volume in trades array! Trades count: {order_trades_count} | "
+                                f"Using calculated volume {volume:.6f}"
+                            )
+
+                        # Refresh account balance after buy order
+                        try:
+                            new_balance = self.api_client.get_balance("KRW")
+                            old_balance = self.account.available_balance
+                            self.account.available_balance = new_balance
+                            logger.info(
+                                f"[ACCOUNT_UPDATE] After BUY: Balance {old_balance:,.0f} KRW → {new_balance:,.0f} KRW "
+                                f"(Change: {new_balance - old_balance:,.0f} KRW)"
+                            )
+                        except Exception as e:
+                            logger.warning(f"[ACCOUNT_UPDATE] Could not refresh balance after buy: {str(e)}")
+
+                        # Verify actual coin holding and update position volume
+                        try:
+                            actual_holding = self.api_client.get_amount(ticker)
+                            logger.info(
+                                f"[VERIFY_HOLDING] {ticker}: Position volume={position.volume:.6f} | "
+                                f"Actual holding={actual_holding:.6f}"
+                            )
+
+                            if actual_holding > 0 and abs(actual_holding - position.volume) > 0.0001:  # Allow small floating point differences
+                                diff_pct = abs(actual_holding - position.volume) / position.volume * 100 if position.volume > 0 else 0
+                                logger.warning(
+                                    f"[VERIFY] {ticker} holding mismatch ({diff_pct:.1f}% difference)! "
+                                    f"Position: {position.volume:.6f} | Actual: {actual_holding:.6f}"
+                                )
+                                # Update to actual holding if it's significantly more than calculated (API filled more)
+                                if actual_holding > position.volume:
+                                    position.volume = actual_holding
+                                    logger.info(f"[VERIFY] Upgraded position volume to actual holding: {actual_holding:.6f}")
+                                # Or if calculated is > actual but actual is still > 50% of calculated
+                                elif actual_holding > position.volume * 0.5:
+                                    position.volume = actual_holding
+                                    logger.info(f"[VERIFY] Updated position volume to actual holding: {actual_holding:.6f}")
+                                else:
+                                    logger.error(
+                                        f"[VERIFY] {ticker} - Actual holding too low! Only got {actual_holding:.6f} "
+                                        f"instead of {position.volume:.6f}"
+                                    )
+                            elif actual_holding <= 0:
+                                logger.error(
+                                    f"[VERIFY] {ticker} - Buy order reported success but no coins received! "
+                                    f"Position volume: {position.volume:.6f} | Actual: {actual_holding:.6f}"
+                                )
+                        except Exception as e:
+                            logger.warning(f"[VERIFY] Could not verify actual holding for {ticker}: {str(e)}")
 
                         position.status = TradeStatus.ENTERED
                         self.positions[position_id] = position
@@ -400,7 +525,10 @@ class WebSocketAutomatedTrader:
                     return None
 
             except Exception as e:
-                logger.error(f"[AutoTrader] Entry error: {str(e)}")
+                logger.error(
+                    f"[AutoTrader] Entry error for {ticker}: {type(e).__name__}: {str(e)}",
+                    exc_info=True
+                )
                 return None
 
     async def exit_position(
@@ -428,8 +556,49 @@ class WebSocketAutomatedTrader:
             position = self.positions[position_id]
 
             try:
-                # Sell at market (if exit_price provided, use limit order instead)
-                order_result = await self.api_client.sell_market_order(position.ticker, position.volume)
+                # Sell order (real or simulation mode)
+                if self.config["mode"] == "real":
+                    # Check actual holdings before selling
+                    actual_holding = self.api_client.get_amount(position.ticker)
+                    logger.info(
+                        f"[SELL_CHECK] {position.ticker} | Position Volume: {position.volume:.6f} | Actual Holding: {actual_holding:.6f}"
+                    )
+
+                    if actual_holding <= 0:
+                        logger.error(
+                            f"[SELL] ABORT - No coins to sell for {position.ticker} | "
+                            f"Position Volume: {position.volume:.6f} | Actual: {actual_holding:.6f}"
+                        )
+                        # Mark position as failed to sell
+                        position.exit_time = datetime.now()
+                        position.exit_reason = "SELL_FAILED"
+                        position.status = TradeStatus.MANUAL_EXIT
+                        return False
+
+                    # Use actual holding amount for selling
+                    sell_volume = actual_holding
+                    logger.info(
+                        f"[MODE] REAL TRADING - Placing sell order | "
+                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (actual holding) | Price={position.current_price:.0f}"
+                    )
+                    order_result = self.api_client.sell_market_order(position.ticker, sell_volume)
+                    if order_result:
+                        logger.info(f"[SELL] Order placed successfully: {position.ticker} {sell_volume:.6f} @ {position.current_price:.0f}")
+                    else:
+                        logger.error(
+                            f"[SELL] Order failed for {position.ticker}: API returned None | "
+                            f"Position: {position_id} | Position Volume: {position.volume:.6f} | Actual Holding: {actual_holding:.6f} | Entry Price: {position.entry_price:.0f}"
+                        )
+                else:
+                    logger.info(f"[MODE] SIMULATION MODE - Mock sell order created")
+                    # Create mock order for simulation
+                    order_result = {
+                        "uuid": f"sim-sell-{position_id}",
+                        "side": "ask",
+                        "state": "done",
+                        "trades": [{"amount": position.volume, "price": position.current_price or position.entry_price}]
+                    }
+                    logger.info(f"[SELL] Simulation: {position.ticker} {position.volume:.6f} @ {position.current_price:.0f} (Mock order)")
 
                 if order_result and order_result.get("uuid"):
                     position.exit_time = datetime.now()
@@ -455,6 +624,25 @@ class WebSocketAutomatedTrader:
                         f"Entry={position.entry_price:.0f}, Exit={position.exit_price:.0f}, "
                         f"P&L={position.profit_pct:+.2f}%"
                     )
+
+                    # Update account balance after successful exit
+                    try:
+                        new_balance = self.api_client.get_balance("KRW")
+                        self.account.available_balance = new_balance
+                        logger.info(f"[ACCOUNT_UPDATE] After {exit_reason}: Balance updated to {new_balance:,.0f} KRW")
+                    except Exception as e:
+                        logger.warning(f"[ACCOUNT_UPDATE] Could not update balance after exit: {str(e)}")
+
+                    # Remove from active positions (closed position)
+                    ticker = position.ticker
+                    if ticker in self.ticker_positions:
+                        self.ticker_positions[ticker] = [
+                            pid for pid in self.ticker_positions[ticker] if pid != position_id
+                        ]
+                        logger.debug(f"[AutoTrader] Removed {position_id} from ticker positions. Remaining: {len(self.ticker_positions[ticker])}")
+
+                    # Keep in self.positions but mark as closed (for analytics)
+                    logger.info(f"[AutoTrader] Position {position_id} closed and archived")
 
                     return True
                 else:

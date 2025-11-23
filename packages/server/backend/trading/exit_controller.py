@@ -83,7 +83,11 @@ class ExitController:
                 current_time = datetime.now()
 
                 # Check all active positions
-                for position_id in list(self.trader.positions.keys()):
+                active_positions = list(self.trader.positions.keys())
+                if active_positions:
+                    logger.debug(f"[ExitController] Monitoring {len(active_positions)} positions")
+
+                for position_id in active_positions:
                     position = self.trader.positions.get(position_id)
                     if not position or not position.is_active:
                         continue
@@ -100,7 +104,10 @@ class ExitController:
                         exit_signal = self._check_exit_conditions(position)
 
                         if exit_signal != ExitSignal.MANUAL:
+                            logger.info(f"[ExitController] Executing exit for {position_id}: {exit_signal.value}")
                             await self._execute_exit(position, exit_signal)
+                    else:
+                        logger.warning(f"[ExitController] No price data for {ticker}")
 
                 # Monitoring interval: 100ms (10x per second)
                 await asyncio.sleep(0.1)
@@ -109,7 +116,7 @@ class ExitController:
                 logger.info("[ExitController] Monitoring loop cancelled")
                 break
             except Exception as e:
-                logger.error(f"[ExitController] Monitoring error: {str(e)}")
+                logger.error(f"[ExitController] Monitoring error: {str(e)}", exc_info=True)
                 await asyncio.sleep(1)
 
     def _check_exit_conditions(self, position) -> ExitSignal:

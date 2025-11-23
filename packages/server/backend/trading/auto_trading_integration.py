@@ -141,6 +141,17 @@ class AutomatedTradingSystem:
                 raise Exception("Failed to connect to Upbit WebSocket")
             logger.info(f"[AutoTradingSystem] Connected to WebSocket for {len(coins_to_trade)} coins")
 
+            # Load initial account balance
+            try:
+                initial_balance = self.api_client.get_balance("KRW")
+                self.trader.account.available_balance = initial_balance
+                self.trader.account.total_balance = initial_balance
+                logger.info(
+                    f"[ACCOUNT_INIT] Initial balance loaded: {initial_balance:,.0f} KRW"
+                )
+            except Exception as e:
+                logger.warning(f"[ACCOUNT_INIT] Could not load initial balance: {e}")
+
             # Create database session if available
             if self.repository:
                 self.repository.create_session(
@@ -156,14 +167,13 @@ class AutomatedTradingSystem:
             self.analytics.create_session(session_id)
 
             # Start orchestrator
+            # Note: take_profit_pct and stop_loss_pct are stored in database but NOT overridden here
+            # The trader uses the list values from config.yaml, which are more appropriate for the algorithm
             await self.orchestrator.start(
                 session_id=session_id,
                 config={
                     "max_entries_per_coin": max_entries_per_coin,
                     "position_size_pct": position_size_pct,
-                    "take_profit_pct": take_profit_pct,
-                    "stop_loss_pct": stop_loss_pct,
-                    "max_holding_seconds": max_holding_seconds,
                 }
             )
 

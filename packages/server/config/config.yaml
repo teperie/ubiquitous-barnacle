@@ -28,7 +28,7 @@ database:
 # TRADING PARAMETERS (ws_automated_trader.py)
 # ============================================================================
 trading:
-  mode: simulation  # simulation or real - CHANGED TO SIMULATION FOR SAFETY TESTING
+  mode: real # simulation or real - ENABLED FOR REAL TRADING
 
   # Position sizing
   position_size_pct: 0.35  # 30-40% of available balance (35% default)
@@ -130,21 +130,12 @@ websocket:
 # ============================================================================
 patterns:
   # Pattern A: Volume spike with BID strength (most common - 10-50/day)
-  # === ORIGINAL STRICT SETTINGS (commented out) ===
-  # pattern_a:
-  #   volume_threshold: 1.5        # 1.5x baseline volume
-  #   fill_ratio: 0.55             # 55% BID execution strength required
-  #   spread_max: 0.0025           # 0.25% maximum spread
-  #   price_surge: 0.002           # 0.2% price movement threshold
-  #   cooldown_seconds: 15         # Seconds before can entry same coin again
-
-  # === EXTREME TEST SETTINGS (force all Pattern A signals for trading test) ===
+  # === RELAXED TEST SETTINGS (for capturing more signals) ===
   pattern_a:
-    volume_threshold: 1.0        # 1.0x baseline volume - ANY volume passes
-    fill_ratio: 0.0              # 0% BID execution strength - ANY execution passes
-    # NOTE: spread_max is controlled by filter.max_spread_pct in forbidden pattern filter
-    price_surge: 0.0             # 0.0% price movement threshold - ANY price passes
-    cooldown_seconds: 0          # 0 seconds cooldown - immediate re-entry allowed
+    volume_threshold: 1.2        # 1.2x baseline volume (relaxed from 1.5)
+    fill_ratio: 0.45             # 45% BID execution strength (relaxed from 0.55)
+    price_surge: 0.0012           # 0.1% price movement threshold (relaxed from 0.2%)
+    cooldown_seconds: 5         # 10 seconds cooldown (relaxed from 15)
 
   # Pattern B: Pullback with volume (5+ signals/day)
   pattern_b:
@@ -194,19 +185,18 @@ volume:
 # ============================================================================
 filter:
   # Spread validation
-  # max_spread_pct: 0.003          # 0.3% maximum spread
-  max_spread_pct: 0.01          # 0.3% maximum spread
+  max_spread_pct: 0.0035        # 0.5% maximum spread (relaxed for testing)
 
   # Low market cap pump detection
-  low_cap_threshold_krw: 1000000000  # 1 billion KRW
-  low_cap_max_pump_pct: 0.30     # 30% maximum pump for low cap
+  low_cap_threshold_krw: 500000000  # 500M KRW (relaxed threshold)
+  low_cap_max_pump_pct: 0.50     # 50% maximum pump for low cap (relaxed)
 
   # Slow rise detection
-  slow_rise_price_change: 0.01   # 1% price movement threshold
-  slow_rise_min_volume_ratio: 0.5  # 50% of baseline minimum volume
+  slow_rise_price_change: 0.02   # 2% price movement threshold (relaxed)
+  slow_rise_min_volume_ratio: 0.3  # 30% of baseline minimum volume (relaxed)
 
   # Red candle filter
-  red_candle_volume_threshold: 3.0  # 3x volume spike on red candle
+  red_candle_volume_threshold: 5.0  # 5x volume spike on red candle (relaxed)
 
 # ============================================================================
 # ORCHESTRATOR & EXIT CONTROL (auto_trading_orchestrator.py, exit_controller.py)

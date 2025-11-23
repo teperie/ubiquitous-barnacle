@@ -4,6 +4,7 @@ import pyupbit
 from datetime import datetime, timedelta
 import pandas as pd
 import os
+import time
 from backend.utils.logger import get_logger
 from backend.utils.config import get_config
 
@@ -28,13 +29,13 @@ class UpbitClient:
         if self.access_key and self.secret_key:
             try:
                 self.upbit = pyupbit.Upbit(self.access_key, self.secret_key)
-                logger.info("Upbit client initialized with credentials")
+                logger.info("[UpbitClient] Initialized with credentials")
             except Exception as e:
-                logger.error(f"Failed to initialize Upbit client: {e}", exc_info=True)
+                logger.error(f"[UpbitClient] Failed to initialize: {e}", exc_info=True)
                 self.upbit = None
         else:
             self.upbit = None
-            logger.error(f"Missing credentials: access_key={bool(self.access_key)}, secret_key={bool(self.secret_key)}")
+            logger.error(f"[UpbitClient] Missing credentials - access_key: {bool(self.access_key)}, secret_key: {bool(self.secret_key)}")
 
     # Market Data Methods
 
@@ -159,14 +160,16 @@ class UpbitClient:
     def get_balance(self, ticker: str = "KRW") -> float:
         """Get balance for a specific currency"""
         if not self.upbit:
-            logger.error("Upbit client not initialized with credentials")
+            logger.error("[UpbitClient] Cannot get balance - client not initialized with credentials")
             return 0.0
 
         try:
             balance = self.upbit.get_balance(ticker)
-            return float(balance) if balance else 0.0
+            balance_float = float(balance) if balance else 0.0
+            logger.info(f"[UpbitClient] Balance for {ticker}: {balance_float:,.2f}")
+            return balance_float
         except Exception as e:
-            logger.error(f"Error getting balance for {ticker}: {e}")
+            logger.error(f"[UpbitClient] Error getting balance for {ticker}: {e}")
             return 0.0
 
     def get_amount(self, ticker: str) -> float:
@@ -213,18 +216,31 @@ class UpbitClient:
             return None
 
         try:
-            logger.debug(f"[BUY] Placing market buy order: {ticker}, {price:,.0f} KRW")
+            logger.info(f"[BUY] Placing market buy order: {ticker}, {price:,.0f} KRW")
             result = self.upbit.buy_market_order(ticker, price)
 
             if result:
-                logger.info(f"[BUY] Order placed successfully: {ticker}")
+                # Extract actual filled amount from response
+                trades = result.get("trades", [])
+                filled_amount = sum([float(t.get("funds", 0)) for t in trades])
+                filled_volume = sum([float(t.get("amount", 0)) for t in trades])
+
+                logger.info(
+                    f"[BUY] Order placed successfully: {ticker} | "
+                    f"Requested={price:,.0f} KRW | Filled={filled_amount:,.0f} KRW | "
+                    f"Volume={filled_volume:.6f} | Trades={len(trades)}"
+                )
                 return result
             else:
                 logger.error(f"[BUY] Order failed for {ticker}: API returned None")
                 return None
 
         except Exception as e:
-            logger.error(f"[BUY] Exception for {ticker}: {e}", exc_info=True)
+            error_msg = str(e)
+            logger.error(
+                f"[BUY] Exception for {ticker}: {error_msg} | Requested: {price:,.0f} KRW",
+                exc_info=True
+            )
             return None
 
     def sell_market_order(self, ticker: str, volume: float) -> Optional[Dict[str, Any]]:
@@ -243,18 +259,23 @@ class UpbitClient:
             return None
 
         try:
-            logger.debug(f"[SELL] Placing market sell order: {ticker}, {volume} units")
+            logger.info(f"[SELL] Placing market sell order: {ticker}, {volume:.6f} units")
             result = self.upbit.sell_market_order(ticker, volume)
 
             if result:
-                logger.info(f"[SELL] Order placed successfully: {ticker}")
+                # Ensure uuid is always present (some API responses may not include it)
+                if not result.get('uuid'):
+                    result['uuid'] = f"sell-{ticker}-{int(time.time() * 1000)}"
+                    logger.info(f"[SELL] UUID missing from response, assigned placeholder: {result['uuid']}")
+
+                logger.info(f"[SELL] Order placed successfully: {ticker} | UUID: {result.get('uuid')}")
                 return result
             else:
-                logger.error(f"[SELL] Order failed for {ticker}: API returned None")
+                logger.error(f"[SELL] Order failed for {ticker}: API returned None | Volume: {volume:.6f}")
                 return None
 
         except Exception as e:
-            logger.error(f"[SELL] Exception for {ticker}: {e}", exc_info=True)
+            logger.error(f"[SELL] Exception for {ticker}: {str(e)} | Volume: {volume:.6f}", exc_info=True)
             return None
 
     def buy_limit_order(self, ticker: str, price: float, volume: float) -> Optional[Dict[str, Any]]:

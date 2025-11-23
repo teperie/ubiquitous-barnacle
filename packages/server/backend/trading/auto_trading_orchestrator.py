@@ -191,10 +191,10 @@ class AutoTradingOrchestrator:
             signal = await self._detect_signals(ticker, agg_tick, latest_ticks)
 
             if signal:
-                logger.info(f"[PATTERN_DETECTED] {signal}")
+                logger.info(f"[PATTERN_DETECTED] {ticker} - Pattern {signal.pattern_type} | Price: {signal.entry_price:.0f} | Confidence: {signal.confidence:.2f}")
 
                 # 3. Execute entry
-                logger.debug(f"[ENTRY_ATTEMPT] {ticker} at {signal.entry_price}")
+                logger.info(f"[ENTRY_ATTEMPT] {ticker} at {signal.entry_price:.0f} KRW (Pattern {signal.pattern_type})")
                 position_id = await self.trader.enter_position(
                     ticker=ticker,
                     pattern_type=signal.pattern_type,
@@ -204,11 +204,11 @@ class AutoTradingOrchestrator:
                 )
 
                 if position_id:
-                    logger.info(f"[ENTRY_SUCCESS] Position opened: {position_id}")
+                    logger.info(f"[ENTRY_SUCCESS] {ticker} - Position {position_id} opened at {signal.entry_price:.0f} KRW")
                     # Pattern detector will reset state after entry
                     self.pattern_detector.reset_pattern_state(ticker, signal.pattern_type)
                 else:
-                    logger.warning(f"[ENTRY_FAILED] {ticker}: No position_id returned")
+                    logger.warning(f"[ENTRY_FAILED] {ticker}: Entry rejected or insufficient balance")
             else:
                 logger.debug(f"[PATTERN_NONE] {ticker}: No pattern detected")
 

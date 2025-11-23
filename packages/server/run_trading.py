@@ -19,6 +19,14 @@ if sys.platform == "win32":
     except:
         pass
 
+# Load .env file FIRST (before logger setup)
+from dotenv import load_dotenv
+env_file = Path(".env")
+if env_file.exists():
+    load_dotenv(env_file)
+else:
+    print("Warning: .env file not found")
+
 # Setup unified logger from config.yaml FIRST (before any other imports)
 from backend.utils.logger import setup_logger
 setup_logger()
@@ -66,17 +74,27 @@ async def main():
         # 3. Starting trading session
         logger.info("\n[3/4] Starting trading session...")
         try:
+            # Load config from config.yaml
+            from backend.utils.config import get_config
+            trading_config = get_config("trading", {})
+
+            max_entries = trading_config.get("max_entries_per_coin", 2)
+            position_size = trading_config.get("position_size_pct", 0.35)
+            max_hold = trading_config.get("max_hold_time_seconds", 40)
+            tp_range = trading_config.get("take_profit_pct", [0.005, 0.015])
+            sl_range = trading_config.get("stop_loss_pct", [-0.007, -0.003])
+
             session_id = await system.start_session(
-                max_entries_per_coin=2,
-                position_size_pct=0.35,
-                take_profit_pct=0.01,
-                stop_loss_pct=-0.005,
-                max_holding_seconds=40
+                max_entries_per_coin=max_entries,
+                position_size_pct=position_size,
+                take_profit_pct=tp_range[0] if isinstance(tp_range, (list, tuple)) else tp_range,
+                stop_loss_pct=sl_range[0] if isinstance(sl_range, (list, tuple)) else sl_range,
+                max_holding_seconds=max_hold
             )
             logger.info(f"OK - Trading session started")
             logger.info(f"  Session ID: {session_id}")
-            logger.info(f"  Position size: 35% (Max 2/coin)")
-            logger.info(f"  TP: +1.0% | SL: -0.5% | Max hold: 40s")
+            logger.info(f"  Position size: {position_size*100:.0f}% (Max {max_entries}/coin)")
+            logger.info(f"  TP: +{tp_range[0]*100:.1f}% ~ +{tp_range[1]*100:.1f}% | SL: {sl_range[0]*100:.1f}% ~ {sl_range[1]*100:.1f}% | Max hold: {max_hold}s")
         except Exception as e:
             logger.error(f"FAILED - Trading session start failed")
             logger.info("\nSolution:")
