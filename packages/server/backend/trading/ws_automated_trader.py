@@ -473,34 +473,28 @@ class WebSocketAutomatedTrader:
                         # Note: Account balance will be updated via myAsset WebSocket in real-time
                         # No need for REST API polling after buy order
 
-                        # Get actual coin holding from myAsset WebSocket (real-time, most accurate)
-                        # This replaces the calculated volume - we trust the actual holdings only
+                        # Get actual coin holding - use REST API as source of truth
+                        # This replaces the calculated volume with verified actual holdings
                         try:
-                            actual_holding = self.account.get_coin_amount(ticker)
+                            actual_holding_rest = self.api_client.get_amount(ticker)
+                            actual_holding_myasset = self.account.get_coin_amount(ticker)
 
-                            # If not in myAsset yet (WebSocket might not have fired), use REST API as fallback
-                            if actual_holding <= 0:
-                                actual_holding = self.api_client.get_amount(ticker)
-                                logger.debug(
-                                    f"[HOLDING_UPDATE] {ticker}: Got from REST API (myAsset WebSocket not yet available)"
-                                )
-                            else:
-                                logger.debug(
-                                    f"[HOLDING_UPDATE] {ticker}: Got from myAsset WebSocket (real-time)"
-                                )
+                            # Use REST API as it's the most authoritative source
+                            actual_holding = actual_holding_rest
+
+                            logger.info(
+                                f"[HOLDING_UPDATE] {ticker}: REST API={actual_holding_rest:.6f} | "
+                                f"myAsset={actual_holding_myasset:.6f} | "
+                                f"Calculated was {position.volume:.6f}"
+                            )
 
                             if actual_holding > 0:
-                                logger.info(
-                                    f"[HOLDING_UPDATE] {ticker}: Using actual holding from myAsset | "
-                                    f"Calculated volume was {position.volume:.6f} | "
-                                    f"Actual holding is {actual_holding:.6f}"
-                                )
-                                # Replace calculated volume with actual holding (myAsset is source of truth)
+                                # Replace calculated volume with actual holding
                                 position.volume = actual_holding
                             else:
                                 logger.error(
-                                    f"[HOLDING_UPDATE] {ticker} - Buy order succeeded but no coins in myAsset! "
-                                    f"Calculated volume: {position.volume:.6f} | Actual: {actual_holding:.6f}"
+                                    f"[HOLDING_UPDATE] {ticker} - Buy order succeeded but REST API shows 0 coins! "
+                                    f"Calculated: {position.volume:.6f} | REST: {actual_holding_rest:.6f} | myAsset: {actual_holding_myasset:.6f}"
                                 )
                         except Exception as e:
                             logger.warning(f"[HOLDING_UPDATE] Could not get actual holding for {ticker}: {str(e)}")
