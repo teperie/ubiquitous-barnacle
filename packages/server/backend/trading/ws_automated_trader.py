@@ -160,10 +160,12 @@ class AccountState:
             else:
                 # Store only available balance (balance, not locked) for selling
                 # Locked coins are in pending orders and cannot be sold
+                ticker = f"KRW-{currency}"
+                self.coin_holdings[ticker] = balance
                 if balance > 0:
-                    ticker = f"KRW-{currency}"
-                    self.coin_holdings[ticker] = balance
-                    logger.debug(f"[ACCOUNT_UPDATE] Coin: {ticker}={balance:.6f} (Available, locked={locked:.6f})")
+                    logger.info(
+                        f"[ACCOUNT_UPDATE] Coin: {ticker}={balance:.6f} (Available, locked={locked:.6f})"
+                    )
 
     def get_coin_amount(self, ticker: str) -> float:
         """Get amount of a specific coin from myAsset data"""
@@ -606,9 +608,14 @@ class WebSocketAutomatedTrader:
                     # Use actual holding amount from myAsset WebSocket (real-time, most accurate)
                     # Trust myAsset value, not the calculated position.volume
                     sell_volume = actual_holding
+
+                    logger.info(
+                        f"[SELL_DETAILS] {position.ticker}: Position volume (from order)={position.volume:.6f} | "
+                        f"Actual holding (from myAsset)={actual_holding:.6f}"
+                    )
                     logger.info(
                         f"[MODE] REAL TRADING - Placing sell order | "
-                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (exact from myAsset) | Price={position.current_price:.0f}"
+                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (from myAsset) | Price={position.current_price:.0f}"
                     )
                     order_result = self.api_client.sell_market_order(position.ticker, sell_volume)
                     if order_result:
@@ -616,7 +623,7 @@ class WebSocketAutomatedTrader:
                     else:
                         logger.error(
                             f"[SELL] Order failed for {position.ticker}: API returned None | "
-                            f"Position: {position_id} | Position Volume: {position.volume:.6f} | Actual Holding: {actual_holding:.6f} | Entry Price: {position.entry_price:.0f}"
+                            f"Requested volume: {sell_volume:.6f} | Position Volume: {position.volume:.6f} | Actual Holding: {actual_holding:.6f}"
                         )
                 else:
                     logger.info(f"[MODE] SIMULATION MODE - Mock sell order created")
