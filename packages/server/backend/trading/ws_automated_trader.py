@@ -603,7 +603,16 @@ class WebSocketAutomatedTrader:
                 if order_result and order_result.get("uuid"):
                     position.exit_time = datetime.now()
                     position.exit_reason = exit_reason
-                    position.exit_price = exit_price or position.current_price
+                    # Use provided exit_price, fallback to current price, then entry price
+                    position.exit_price = exit_price or position.current_price or position.entry_price
+
+                    # Validate exit price
+                    if not position.exit_price or position.exit_price <= 0:
+                        logger.error(
+                            f"[AutoTrader] Exit price invalid for {position.ticker}: {position.exit_price} | "
+                            f"Using entry price {position.entry_price} as fallback"
+                        )
+                        position.exit_price = position.entry_price
 
                     # Map exit reason to status
                     if "TP" in exit_reason:
