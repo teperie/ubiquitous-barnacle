@@ -32,6 +32,7 @@ trading:
 
   # Position sizing
   position_size_pct: 0.10  # 30-40% of available balance (35% default)
+  min_order_amount: 5000         # Minimum KRW per order (Upbit requirement)
 
   # Entry/Exit prices
   take_profit_pct: [0.005, 0.015]  # 0.5% - 1.5% TP range
@@ -51,7 +52,6 @@ trading:
   stop_loss_percent: 5.0        # Legacy
   take_profit_percent: 10.0     # Legacy
   trading_fee: 0.0005           # 0.05%
-  min_order_amount: 5000        # Minimum KRW per order
 
 # ============================================================================
 # MARKET & COIN CONFIGURATION (auto_trading_integration.py)

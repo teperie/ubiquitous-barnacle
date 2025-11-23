@@ -281,12 +281,16 @@ class WebSocketAutomatedTrader:
         return True
 
     def calculate_position_size(self) -> float:
-        """Calculate position size based on available balance"""
-        position_size = self.account.available_balance * self.config["position_size_pct"]
+        """Calculate position size based on available balance with minimum order amount floor"""
+        min_order_amount = self.config.get("min_order_amount", 5000)
+        calculated_size = self.account.available_balance * self.config["position_size_pct"]
+
+        # Apply minimum order amount as lower bound
+        position_size = max(calculated_size, min_order_amount) if calculated_size > 0 else 0
 
         logger.info(
-            f"[POSITION_SIZE] Calculated: {position_size:,.0f} KRW "
-            f"(Balance: {self.account.available_balance:,.0f} KRW × {self.config['position_size_pct']*100:.0f}%)"
+            f"[POSITION_SIZE] Calculated: {calculated_size:,.0f} KRW → {position_size:,.0f} KRW "
+            f"(Balance: {self.account.available_balance:,.0f} KRW × {self.config['position_size_pct']*100:.0f}%, Min: {min_order_amount:,.0f} KRW)"
         )
         return position_size
 
@@ -347,19 +351,23 @@ class WebSocketAutomatedTrader:
                     )
                     return None
 
-                position_size_krw = self.calculate_position_size()
+                # Load minimum order amount from config
+                min_order_krw = self.config.get("min_order_amount", 5000)
 
-                # Check minimum order amount (Upbit typically requires 5,000 KRW minimum)
-                min_order_krw = 5000
-                if position_size_krw < min_order_krw:
+                # Check if available balance is insufficient to meet minimum order amount
+                if self.account.available_balance <= min_order_krw:
                     logger.warning(
-                        f"[AutoTrader] Position size too small for {ticker}: "
-                        f"{position_size_krw:,.0f} KRW < {min_order_krw:,.0f} KRW minimum"
+                        f"[AutoTrader] Insufficient balance for {ticker}: "
+                        f"{self.account.available_balance:,.0f} KRW <= {min_order_krw:,.0f} KRW minimum. "
+                        f"Cannot trade."
                     )
                     return None
 
+                position_size_krw = self.calculate_position_size()
+
+                # Validate position size (should be guaranteed by calculate_position_size, but check anyway)
                 if position_size_krw <= 0:
-                    logger.warning("[AutoTrader] Insufficient balance")
+                    logger.warning("[AutoTrader] Invalid position size calculated")
                     return None
 
                 # Calculate expected volume accounting for Upbit trading fee (0.05%)
