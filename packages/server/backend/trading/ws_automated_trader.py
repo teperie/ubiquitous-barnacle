@@ -158,11 +158,12 @@ class AccountState:
                     f"Locked={self.locked_balance:,.0f} KRW | Total={self.total_balance:,.0f} KRW"
                 )
             else:
-                # Only store coin holdings with non-zero amounts
-                if total_amount > 0:
+                # Store only available balance (balance, not locked) for selling
+                # Locked coins are in pending orders and cannot be sold
+                if balance > 0:
                     ticker = f"KRW-{currency}"
-                    self.coin_holdings[ticker] = total_amount
-                    logger.debug(f"[ACCOUNT_UPDATE] Coin: {ticker}={total_amount:.6f}")
+                    self.coin_holdings[ticker] = balance
+                    logger.debug(f"[ACCOUNT_UPDATE] Coin: {ticker}={balance:.6f} (Available, locked={locked:.6f})")
 
     def get_coin_amount(self, ticker: str) -> float:
         """Get amount of a specific coin from myAsset data"""
