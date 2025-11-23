@@ -31,7 +31,7 @@ trading:
   mode: real # simulation or real - ENABLED FOR REAL TRADING
 
   # Position sizing
-  position_size_pct: 0.35  # 30-40% of available balance (35% default)
+  position_size_pct: 0.10  # 30-40% of available balance (35% default)
 
   # Entry/Exit prices
   take_profit_pct: [0.005, 0.015]  # 0.5% - 1.5% TP range

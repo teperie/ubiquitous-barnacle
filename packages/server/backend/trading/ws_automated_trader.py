@@ -471,53 +471,37 @@ class WebSocketAutomatedTrader:
                         # Note: Account balance will be updated via myAsset WebSocket in real-time
                         # No need for REST API polling after buy order
 
-                        # Verify actual coin holding and update position volume
-                        # First try myAsset data from WebSocket, then fallback to REST API
+                        # Get actual coin holding from myAsset WebSocket (real-time, most accurate)
+                        # This replaces the calculated volume - we trust the actual holdings only
                         try:
                             actual_holding = self.account.get_coin_amount(ticker)
 
-                            # If not in myAsset yet (WebSocket might not have fired), use REST API
+                            # If not in myAsset yet (WebSocket might not have fired), use REST API as fallback
                             if actual_holding <= 0:
                                 actual_holding = self.api_client.get_amount(ticker)
                                 logger.debug(
-                                    f"[VERIFY_HOLDING] {ticker}: Got from REST API (myAsset not updated yet)"
+                                    f"[HOLDING_UPDATE] {ticker}: Got from REST API (myAsset WebSocket not yet available)"
                                 )
                             else:
                                 logger.debug(
-                                    f"[VERIFY_HOLDING] {ticker}: Got from myAsset WebSocket"
+                                    f"[HOLDING_UPDATE] {ticker}: Got from myAsset WebSocket (real-time)"
                                 )
 
-                            logger.info(
-                                f"[VERIFY_HOLDING] {ticker}: Position volume={position.volume:.6f} | "
-                                f"Actual holding={actual_holding:.6f}"
-                            )
-
-                            if actual_holding > 0 and abs(actual_holding - position.volume) > 0.0001:  # Allow small floating point differences
-                                diff_pct = abs(actual_holding - position.volume) / position.volume * 100 if position.volume > 0 else 0
-                                logger.warning(
-                                    f"[VERIFY] {ticker} holding mismatch ({diff_pct:.1f}% difference)! "
-                                    f"Position: {position.volume:.6f} | Actual: {actual_holding:.6f}"
+                            if actual_holding > 0:
+                                logger.info(
+                                    f"[HOLDING_UPDATE] {ticker}: Using actual holding from myAsset | "
+                                    f"Calculated volume was {position.volume:.6f} | "
+                                    f"Actual holding is {actual_holding:.6f}"
                                 )
-                                # Update to actual holding if it's significantly more than calculated (API filled more)
-                                if actual_holding > position.volume:
-                                    position.volume = actual_holding
-                                    logger.info(f"[VERIFY] Upgraded position volume to actual holding: {actual_holding:.6f}")
-                                # Or if calculated is > actual but actual is still > 50% of calculated
-                                elif actual_holding > position.volume * 0.5:
-                                    position.volume = actual_holding
-                                    logger.info(f"[VERIFY] Updated position volume to actual holding: {actual_holding:.6f}")
-                                else:
-                                    logger.error(
-                                        f"[VERIFY] {ticker} - Actual holding too low! Only got {actual_holding:.6f} "
-                                        f"instead of {position.volume:.6f}"
-                                    )
-                            elif actual_holding <= 0:
+                                # Replace calculated volume with actual holding (myAsset is source of truth)
+                                position.volume = actual_holding
+                            else:
                                 logger.error(
-                                    f"[VERIFY] {ticker} - Buy order reported success but no coins received! "
-                                    f"Position volume: {position.volume:.6f} | Actual: {actual_holding:.6f}"
+                                    f"[HOLDING_UPDATE] {ticker} - Buy order succeeded but no coins in myAsset! "
+                                    f"Calculated volume: {position.volume:.6f} | Actual: {actual_holding:.6f}"
                                 )
                         except Exception as e:
-                            logger.warning(f"[VERIFY] Could not verify actual holding for {ticker}: {str(e)}")
+                            logger.warning(f"[HOLDING_UPDATE] Could not get actual holding for {ticker}: {str(e)}")
 
                         position.status = TradeStatus.ENTERED
                         self.positions[position_id] = position
@@ -619,15 +603,12 @@ class WebSocketAutomatedTrader:
                         position.status = TradeStatus.MANUAL_EXIT
                         return False
 
-                    # Use actual holding amount for selling
-                    # Account for Upbit trading fee (0.05%) when calculating sellable volume
-                    # Fee is deducted from proceeds, so we need to reduce sell volume accordingly
-                    trading_fee_pct = get_config("trading", {}).get("trading_fee", 0.0005)  # 0.05%
-                    # Adjust volume down by fee percentage to ensure we have enough to cover fees
-                    sell_volume = actual_holding * (1 - trading_fee_pct)
+                    # Use actual holding amount from myAsset WebSocket (real-time, most accurate)
+                    # Trust myAsset value, not the calculated position.volume
+                    sell_volume = actual_holding
                     logger.info(
                         f"[MODE] REAL TRADING - Placing sell order | "
-                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (adjusted for {trading_fee_pct*100:.2f}% fee from {actual_holding:.6f}) | Price={position.current_price:.0f}"
+                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (exact from myAsset) | Price={position.current_price:.0f}"
                     )
                     order_result = self.api_client.sell_market_order(position.ticker, sell_volume)
                     if order_result:
