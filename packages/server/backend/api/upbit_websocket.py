@@ -586,6 +586,11 @@ class UpbitWebSocketClient:
                 # Subscribe to myAsset
                 await self._subscribe_private()
 
+                # Initial delay handling (Upbit spec: data might be delayed 5s on first connection)
+                logger.info("[WebSocket-Private] Waiting 5s for initial myAsset data...")
+                await asyncio.sleep(5)
+                logger.info("[WebSocket-Private] Initial delay complete, starting message loop")
+
                 # Message receive loop
                 self.private_receive_task = asyncio.create_task(self._receive_loop_private())
                 self.private_reconnect_task = asyncio.create_task(self._reconnect_loop_private(jwt_token))

@@ -140,23 +140,25 @@ class AccountState:
         if not myasset_data or "assets" not in myasset_data:
             return
 
+        # Clear previous coin holdings and rebuild from myAsset
+        self.coin_holdings.clear()
+
         for asset in myasset_data["assets"]:
             currency = asset.get("currency", "")
             balance = asset.get("balance", 0.0)
             locked = asset.get("locked", 0.0)
+            total_amount = balance + locked
 
             if currency == "KRW":
                 self.available_balance = balance
                 self.locked_balance = locked
-                self.total_balance = balance + locked
+                self.total_balance = total_amount
                 logger.debug(
                     f"[ACCOUNT_UPDATE] Balance: Available={self.available_balance:,.0f} KRW | "
                     f"Locked={self.locked_balance:,.0f} KRW | Total={self.total_balance:,.0f} KRW"
                 )
             else:
-                # Store coin holdings (KRW-BTC, KRW-ETH, etc.)
-                # currency might be "BTC", "ETH", etc. Store with full ticker
-                total_amount = balance + locked
+                # Only store coin holdings with non-zero amounts
                 if total_amount > 0:
                     ticker = f"KRW-{currency}"
                     self.coin_holdings[ticker] = total_amount
@@ -165,6 +167,10 @@ class AccountState:
     def get_coin_amount(self, ticker: str) -> float:
         """Get amount of a specific coin from myAsset data"""
         return self.coin_holdings.get(ticker, 0.0)
+
+    def get_all_holdings(self) -> Dict[str, float]:
+        """Get all coin holdings"""
+        return self.coin_holdings.copy()
 
 
 class WebSocketAutomatedTrader:
