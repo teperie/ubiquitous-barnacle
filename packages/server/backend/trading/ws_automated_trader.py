@@ -612,10 +612,12 @@ class WebSocketAutomatedTrader:
                         return False
 
                     # Use actual holding amount for selling
-                    sell_volume = actual_holding
+                    # Apply 0.1% safety margin to account for floating-point precision and micro-transactions
+                    safety_margin = 0.999  # Sell 99.9% of actual holding
+                    sell_volume = actual_holding * safety_margin
                     logger.info(
                         f"[MODE] REAL TRADING - Placing sell order | "
-                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (actual holding) | Price={position.current_price:.0f}"
+                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (99.9% of {actual_holding:.6f}) | Price={position.current_price:.0f}"
                     )
                     order_result = self.api_client.sell_market_order(position.ticker, sell_volume)
                     if order_result:
