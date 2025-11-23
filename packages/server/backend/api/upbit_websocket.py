@@ -84,6 +84,7 @@ class UpbitWebSocketClient:
         # 콜백 함수 등록
         self.on_tick: Optional[Callable[[TickData], None]] = None
         self.on_aggregated: Optional[Callable[[AggregatedTick], None]] = None
+        self.on_myasset: Optional[Callable[[Dict], None]] = None  # MyAsset 콜백
 
         # 연결 상태
         self.is_connected = False
@@ -148,7 +149,7 @@ class UpbitWebSocketClient:
             return False
 
     async def _subscribe(self, codes: List[str]) -> None:
-        """코인 구독"""
+        """코인 구독 + myAsset 구독"""
         if not self.ws:
             return
 
@@ -158,11 +159,12 @@ class UpbitWebSocketClient:
             subscription_message = [
                 {"ticket": "trading_bot"},
                 {"type": "trade", "codes": codes},  # 체결 데이터 (가장 낮은 지연)
+                {"type": "myAsset"},  # 내 자산 실시간 업데이트
                 {"format": "SIMPLE"}  # 간소화 형식 (대역폭 절약)
             ]
 
             await self.ws.send(json.dumps(subscription_message))
-            logger.info(f"[WebSocket] Subscribed to {len(codes)} coins: {codes[:5]}...")
+            logger.info(f"[WebSocket] Subscribed to {len(codes)} coins: {codes[:5]}... + myAsset")
 
         except Exception as e:
             logger.error(f"[WebSocket] Subscription error: {str(e)}")
@@ -257,8 +259,12 @@ class UpbitWebSocketClient:
 
             # 데이터 타입 확인
             if isinstance(data, dict):
+                # myAsset 데이터 확인
+                if data.get("type") == "myAsset" and "assets" in data:
+                    # 자산 데이터
+                    await self._process_myasset(data)
                 # SIMPLE 형식: {"cd": "KRW-BTC", "tp": 123456, "tv": 0.1, "ab": "BID", "sid": 123, ...}
-                if "cd" in data and "tp" in data and "tv" in data:
+                elif "cd" in data and "tp" in data and "tv" in data:
                     # 체결 데이터
                     await self._process_trade_tick_simple(data)
                 elif "error" in data:
@@ -404,6 +410,33 @@ class UpbitWebSocketClient:
 
         except Exception as e:
             logger.debug(f"[WebSocket] Aggregation error: {str(e)}")
+
+    async def _process_myasset(self, data: dict) -> None:
+        """내 자산(myAsset) 데이터 처리"""
+        try:
+            if not self.on_myasset:
+                return
+
+            # myAsset 데이터 구조
+            # {
+            #   "type": "myAsset",
+            #   "assets": [
+            #     {
+            #       "currency": "KRW",
+            #       "balance": 1386929.37231066771348207123,
+            #       "locked": 10329.670127489597585685
+            #     }
+            #   ],
+            #   ...
+            # }
+
+            logger.info(f"[WebSocket] MyAsset update received")
+
+            # 콜백 호출 (자산 데이터 전체 전달)
+            self.on_myasset(data)
+
+        except Exception as e:
+            logger.error(f"[WebSocket] MyAsset processing error: {str(e)}")
 
     async def unsubscribe(self, codes: List[str]) -> None:
         """구독 해제"""

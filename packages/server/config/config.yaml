@@ -125,6 +125,10 @@ websocket:
   # Message handling
   message_log_threshold: 200     # Log full message if < 200 chars
 
+  # MyAsset WebSocket (real-time balance updates)
+  enable_myasset: true           # Enable real-time balance monitoring
+  myasset_update_threshold: 100000  # Log only significant balance changes (KRW)
+
 # ============================================================================
 # PATTERN DETECTION CONFIGURATION (automated_pattern_detector.py)
 # ============================================================================

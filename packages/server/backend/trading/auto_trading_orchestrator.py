@@ -70,6 +70,7 @@ class AutoTradingOrchestrator:
             # Register WebSocket callbacks
             self.ws_client.on_aggregated = self._on_aggregated_tick
             self.ws_client.on_tick = self._on_tick
+            self.ws_client.on_myasset = self._on_myasset_update
 
             self.is_running = True
             self.processing_task = asyncio.create_task(self._event_processing_loop())
@@ -133,6 +134,18 @@ class AutoTradingOrchestrator:
 
         except Exception as e:
             logger.error(f"[Orchestrator] Aggregated tick error: {str(e)}")
+
+    def _on_myasset_update(self, myasset_data: dict) -> None:
+        """Handle myAsset (자산) update from WebSocket"""
+        try:
+            if not self.is_running:
+                return
+
+            # 자산 데이터를 trader의 account state에 반영
+            self.trader.account.update_from_myasset(myasset_data)
+
+        except Exception as e:
+            logger.error(f"[Orchestrator] MyAsset update error: {str(e)}")
 
     async def _process_patterns(self, ticker: str, agg_tick) -> None:
         """
