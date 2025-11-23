@@ -134,9 +134,9 @@ class AutomatedTradingSystem:
                 volume_analyzer=self.volume_analyzer,
             )
 
-            # Connect WebSocket with enabled coins
+            # Connect WebSocket with enabled coins (including private WebSocket for myAsset)
             coins_to_trade = enabled_coins or self._get_default_coins()
-            ws_connected = await self.ws_client.connect(coins_to_trade)
+            ws_connected = await self.ws_client.connect(coins_to_trade, api_client=self.api_client)
             if not ws_connected:
                 raise Exception("Failed to connect to Upbit WebSocket")
             logger.info(f"[AutoTradingSystem] Connected to WebSocket for {len(coins_to_trade)} coins")

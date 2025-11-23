@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 import pandas as pd
 import os
 import time
+import jwt
+import uuid
 from backend.utils.logger import get_logger
 from backend.utils.config import get_config
 
@@ -36,6 +38,28 @@ class UpbitClient:
         else:
             self.upbit = None
             logger.error(f"[UpbitClient] Missing credentials - access_key: {bool(self.access_key)}, secret_key: {bool(self.secret_key)}")
+
+    def get_jwt_token(self) -> Optional[str]:
+        """
+        Generate JWT token for private WebSocket connection
+
+        Returns:
+            JWT token string for WebSocket authentication, or None if credentials missing
+        """
+        if not self.access_key or not self.secret_key:
+            logger.error("[UpbitClient] Cannot generate JWT: Missing API credentials")
+            return None
+
+        try:
+            payload = {
+                "access_key": self.access_key,
+                "nonce": str(uuid.uuid4()),
+            }
+            token = jwt.encode(payload, self.secret_key, algorithm="HS256")
+            return token
+        except Exception as e:
+            logger.error(f"[UpbitClient] JWT generation error: {str(e)}")
+            return None
 
     # Market Data Methods
 

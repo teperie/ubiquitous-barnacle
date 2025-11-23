@@ -60,7 +60,8 @@ class UpbitWebSocketClient:
     """Upbit WebSocket 클라이언트"""
 
     def __init__(self):
-        self.ws = None
+        self.ws = None  # Public WebSocket (trade ticks)
+        self.ws_private = None  # Private WebSocket (myAsset)
         self.subscribed_tickers: List[str] = []
 
         # Configuration (load from config.yaml)
@@ -88,12 +89,17 @@ class UpbitWebSocketClient:
 
         # 연결 상태
         self.is_connected = False
+        self.is_private_connected = False
         self.last_pong = datetime.now()
+        self.last_private_pong = datetime.now()
 
         # 비동기 작업
         self.reconnect_task: Optional[asyncio.Task] = None
         self.heartbeat_task: Optional[asyncio.Task] = None
         self.receive_task: Optional[asyncio.Task] = None
+        self.private_reconnect_task: Optional[asyncio.Task] = None
+        self.private_heartbeat_task: Optional[asyncio.Task] = None
+        self.private_receive_task: Optional[asyncio.Task] = None
 
         # Timeouts and intervals
         self.ping_interval = ws_config.get("ping_interval", 120)
@@ -105,12 +111,13 @@ class UpbitWebSocketClient:
 
         logger.info("UpbitWebSocketClient initialized")
 
-    async def connect(self, codes: List[str]) -> bool:
+    async def connect(self, codes: List[str], api_client=None) -> bool:
         """
         WebSocket 연결 (논블로킹)
 
         Args:
             codes: 구독할 코인 목록 (e.g., ["KRW-BTC", "KRW-ETH"])
+            api_client: UpbitClient for JWT token generation (private WebSocket)
 
         Returns:
             연결 성공 여부 (즉시 반환)
@@ -141,6 +148,14 @@ class UpbitWebSocketClient:
             # Heartbeat 루프 시작 (서버 idle 연결 종료 방지)
             self.heartbeat_task = asyncio.create_task(self._heartbeat_loop())
 
+            # Private WebSocket 연결 (myAsset용)
+            if api_client:
+                jwt_token = api_client.get_jwt_token()
+                if jwt_token:
+                    asyncio.create_task(self._connect_private(jwt_token))
+                else:
+                    logger.warning("[WebSocket] JWT token not available - myAsset disabled")
+
             return True
 
         except Exception as e:
@@ -149,7 +164,7 @@ class UpbitWebSocketClient:
             return False
 
     async def _subscribe(self, codes: List[str]) -> None:
-        """코인 구독 + myAsset 구독"""
+        """코인 구독 (trade ticks)"""
         if not self.ws:
             return
 
@@ -159,15 +174,32 @@ class UpbitWebSocketClient:
             subscription_message = [
                 {"ticket": "trading_bot"},
                 {"type": "trade", "codes": codes},  # 체결 데이터 (가장 낮은 지연)
-                {"type": "myAsset"},  # 내 자산 실시간 업데이트
                 {"format": "SIMPLE"}  # 간소화 형식 (대역폭 절약)
             ]
 
             await self.ws.send(json.dumps(subscription_message))
-            logger.info(f"[WebSocket] Subscribed to {len(codes)} coins: {codes[:5]}... + myAsset")
+            logger.info(f"[WebSocket] Subscribed to {len(codes)} coins: {codes[:5]}...")
 
         except Exception as e:
             logger.error(f"[WebSocket] Subscription error: {str(e)}")
+
+    async def _subscribe_private(self) -> None:
+        """private WebSocket - myAsset 구독 (codes 파라미터 없음!)"""
+        if not self.ws_private:
+            return
+
+        try:
+            # MyAsset은 codes 파라미터를 지원하지 않음
+            subscription_message = [
+                {"ticket": "myasset_monitor"},
+                {"type": "myAsset"}
+            ]
+
+            await self.ws_private.send(json.dumps(subscription_message))
+            logger.info("[WebSocket-Private] Subscribed to myAsset stream")
+
+        except Exception as e:
+            logger.error(f"[WebSocket-Private] Subscription error: {str(e)}")
 
     async def _receive_loop(self) -> None:
         """메시지 수신 루프"""
@@ -527,12 +559,179 @@ class UpbitWebSocketClient:
                 logger.error(f"[WebSocket] Reconnect loop error: {str(e)}")
                 await asyncio.sleep(reconnect_delay)
 
-    async def disconnect(self) -> None:
-        """연결 종료"""
-        self.is_connected = False
+    async def _connect_private(self, jwt_token: str) -> None:
+        """
+        Private WebSocket 연결 (myAsset용)
+
+        Args:
+            jwt_token: JWT token for authentication
+        """
+        if self.is_private_connected:
+            logger.warning("[WebSocket-Private] Already connected")
+            return
+
+        reconnect_delay = self.reconnect_initial_delay
+
+        while not self.is_private_connected:
+            try:
+                uri = "wss://api.upbit.com/websocket/v1/private"
+                headers = {"Authorization": f"Bearer {jwt_token}"}
+
+                self.ws_private = await websockets.connect(uri, extra_headers=headers)
+                self.is_private_connected = True
+                reconnect_delay = self.reconnect_initial_delay
+
+                logger.info(f"[WebSocket-Private] Connected to {uri}")
+
+                # Subscribe to myAsset
+                await self._subscribe_private()
+
+                # Message receive loop
+                self.private_receive_task = asyncio.create_task(self._receive_loop_private())
+                self.private_reconnect_task = asyncio.create_task(self._reconnect_loop_private(jwt_token))
+                self.private_heartbeat_task = asyncio.create_task(self._heartbeat_loop_private())
+
+                return
+
+            except Exception as e:
+                logger.warning(f"[WebSocket-Private] Connection failed: {str(e)}")
+                self.is_private_connected = False
+                logger.info(f"[WebSocket-Private] Reconnecting in {reconnect_delay}s...")
+                await asyncio.sleep(reconnect_delay)
+
+                # Exponential backoff
+                reconnect_delay = min(reconnect_delay * 1.5, self.reconnect_max_delay)
+
+    async def _receive_loop_private(self) -> None:
+        """Private WebSocket message receive loop"""
+        ping_interval = 120
+        last_ping = datetime.now()
 
         try:
-            # 모든 백그라운드 루프 취소
+            while self.is_private_connected:
+                try:
+                    message = await asyncio.wait_for(self.ws_private.recv(), timeout=ping_interval)
+                    await self._process_message_private(message)
+
+                except asyncio.TimeoutError:
+                    try:
+                        await self.ws_private.send("PING")
+                        last_ping = datetime.now()
+                        logger.debug("[WebSocket-Private] PING sent")
+                    except Exception as e:
+                        logger.error(f"[WebSocket-Private] PING error: {str(e)}")
+                        self.is_private_connected = False
+                        break
+
+        except asyncio.CancelledError:
+            logger.info("[WebSocket-Private] Receive loop cancelled")
+            self.is_private_connected = False
+        except websockets.exceptions.ConnectionClosed as e:
+            if e.rcvd and e.rcvd.code == 1000:
+                logger.info(f"[WebSocket-Private] Connection closed normally (code: {e.rcvd.code})")
+            else:
+                logger.warning(f"[WebSocket-Private] Connection closed abnormally: {e}")
+            self.is_private_connected = False
+        except Exception as e:
+            logger.error(f"[WebSocket-Private] Receive loop error: {str(e)}")
+            self.is_private_connected = False
+
+    async def _process_message_private(self, message: str) -> None:
+        """Process myAsset message from private WebSocket"""
+        try:
+            if message == "PONG":
+                self.last_private_pong = datetime.now()
+                logger.debug("[WebSocket-Private] PONG received")
+                return
+
+            data = json.loads(message)
+
+            # Handle error messages
+            if "error" in data:
+                logger.warning(f"[WebSocket-Private] Error message: {data['error']}")
+                return
+
+            # Handle myAsset data
+            if data.get("type") == "myAsset":
+                await self._process_myasset(data)
+
+        except json.JSONDecodeError as e:
+            logger.error(f"[WebSocket-Private] JSON decode error: {str(e)}")
+        except Exception as e:
+            logger.error(f"[WebSocket-Private] Message processing error: {str(e)}")
+
+    async def _process_myasset(self, data: dict) -> None:
+        """
+        Process myAsset data and trigger callback
+
+        myAsset structure:
+        {
+            "type": "myAsset",
+            "asset_uuid": "...",
+            "assets": [
+                {
+                    "currency": "KRW",
+                    "balance": 1000000.0,
+                    "locked": 0.0
+                },
+                ...
+            ],
+            "asset_timestamp": 1710146517259,
+            "timestamp": 1710146517267,
+            "stream_type": "REALTIME"
+        }
+        """
+        try:
+            if not self.on_myasset:
+                return
+
+            logger.debug(f"[WebSocket-Private] MyAsset update: {len(data.get('assets', []))} assets")
+            self.on_myasset(data)
+
+        except Exception as e:
+            logger.error(f"[WebSocket-Private] MyAsset processing error: {str(e)}")
+
+    async def _heartbeat_loop_private(self) -> None:
+        """Private WebSocket heartbeat loop"""
+        try:
+            while self.is_private_connected:
+                try:
+                    await asyncio.sleep(self.heartbeat_interval)
+                    if self.ws_private:
+                        await self.ws_private.send("PING")
+                        logger.debug("[WebSocket-Private] Heartbeat PING sent")
+                except Exception as e:
+                    logger.error(f"[WebSocket-Private] Heartbeat error: {str(e)}")
+
+        except asyncio.CancelledError:
+            logger.info("[WebSocket-Private] Heartbeat loop cancelled")
+
+    async def _reconnect_loop_private(self, jwt_token: str) -> None:
+        """Private WebSocket reconnect loop"""
+        while self.is_private_connected:
+            try:
+                await asyncio.sleep(1)  # Check every second
+
+                # If connection lost, attempt reconnect
+                if not self.is_private_connected:
+                    logger.info("[WebSocket-Private] Connection lost, attempting reconnect...")
+                    await self._connect_private(jwt_token)
+                    return
+
+            except asyncio.CancelledError:
+                logger.info("[WebSocket-Private] Reconnect loop cancelled")
+                break
+            except Exception as e:
+                logger.error(f"[WebSocket-Private] Reconnect loop error: {str(e)}")
+                await asyncio.sleep(1)
+
+    async def disconnect(self) -> None:
+        """연결 종료 (public + private)"""
+        self.is_connected = False
+        self.is_private_connected = False
+
+        try:
+            # 모든 백그라운드 루프 취소 (public)
             if self.heartbeat_task:
                 self.heartbeat_task.cancel()
             if self.reconnect_task:
@@ -542,7 +741,20 @@ class UpbitWebSocketClient:
 
             if self.ws:
                 await self.ws.close()
-                logger.info("[WebSocket] Disconnected")
+                logger.info("[WebSocket] Public WebSocket disconnected")
+
+            # 모든 백그라운드 루프 취소 (private)
+            if self.private_heartbeat_task:
+                self.private_heartbeat_task.cancel()
+            if self.private_reconnect_task:
+                self.private_reconnect_task.cancel()
+            if self.private_receive_task:
+                self.private_receive_task.cancel()
+
+            if self.ws_private:
+                await self.ws_private.close()
+                logger.info("[WebSocket-Private] Private WebSocket disconnected")
+
         except Exception as e:
             logger.error(f"[WebSocket] Disconnect error: {str(e)}")
 
