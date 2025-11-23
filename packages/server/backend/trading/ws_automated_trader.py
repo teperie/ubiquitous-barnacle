@@ -133,6 +133,7 @@ class AccountState:
     available_balance: float = 0.0  # Available KRW
     locked_balance: float = 0.0  # Locked in orders
     total_balance: float = 0.0
+    coin_holdings: Dict[str, float] = field(default_factory=dict)  # ticker -> amount
 
     def update_from_myasset(self, myasset_data: Dict) -> None:
         """Update from myAsset WebSocket data"""
@@ -140,15 +141,30 @@ class AccountState:
             return
 
         for asset in myasset_data["assets"]:
-            if asset.get("currency") == "KRW":
-                self.available_balance = asset.get("balance", 0.0)
-                self.locked_balance = asset.get("locked", 0.0)
-                self.total_balance = self.available_balance + self.locked_balance
-                logger.info(
+            currency = asset.get("currency", "")
+            balance = asset.get("balance", 0.0)
+            locked = asset.get("locked", 0.0)
+
+            if currency == "KRW":
+                self.available_balance = balance
+                self.locked_balance = locked
+                self.total_balance = balance + locked
+                logger.debug(
                     f"[ACCOUNT_UPDATE] Balance: Available={self.available_balance:,.0f} KRW | "
                     f"Locked={self.locked_balance:,.0f} KRW | Total={self.total_balance:,.0f} KRW"
                 )
-                break
+            else:
+                # Store coin holdings (KRW-BTC, KRW-ETH, etc.)
+                # currency might be "BTC", "ETH", etc. Store with full ticker
+                total_amount = balance + locked
+                if total_amount > 0:
+                    ticker = f"KRW-{currency}"
+                    self.coin_holdings[ticker] = total_amount
+                    logger.debug(f"[ACCOUNT_UPDATE] Coin: {ticker}={total_amount:.6f}")
+
+    def get_coin_amount(self, ticker: str) -> float:
+        """Get amount of a specific coin from myAsset data"""
+        return self.coin_holdings.get(ticker, 0.0)
 
 
 class WebSocketAutomatedTrader:
@@ -437,21 +453,25 @@ class WebSocketAutomatedTrader:
                                 f"Using calculated volume {volume:.6f}"
                             )
 
-                        # Refresh account balance after buy order
-                        try:
-                            new_balance = self.api_client.get_balance("KRW")
-                            old_balance = self.account.available_balance
-                            self.account.available_balance = new_balance
-                            logger.info(
-                                f"[ACCOUNT_UPDATE] After BUY: Balance {old_balance:,.0f} KRW → {new_balance:,.0f} KRW "
-                                f"(Change: {new_balance - old_balance:,.0f} KRW)"
-                            )
-                        except Exception as e:
-                            logger.warning(f"[ACCOUNT_UPDATE] Could not refresh balance after buy: {str(e)}")
+                        # Note: Account balance will be updated via myAsset WebSocket in real-time
+                        # No need for REST API polling after buy order
 
                         # Verify actual coin holding and update position volume
+                        # First try myAsset data from WebSocket, then fallback to REST API
                         try:
-                            actual_holding = self.api_client.get_amount(ticker)
+                            actual_holding = self.account.get_coin_amount(ticker)
+
+                            # If not in myAsset yet (WebSocket might not have fired), use REST API
+                            if actual_holding <= 0:
+                                actual_holding = self.api_client.get_amount(ticker)
+                                logger.debug(
+                                    f"[VERIFY_HOLDING] {ticker}: Got from REST API (myAsset not updated yet)"
+                                )
+                            else:
+                                logger.debug(
+                                    f"[VERIFY_HOLDING] {ticker}: Got from myAsset WebSocket"
+                                )
+
                             logger.info(
                                 f"[VERIFY_HOLDING] {ticker}: Position volume={position.volume:.6f} | "
                                 f"Actual holding={actual_holding:.6f}"
@@ -559,7 +579,16 @@ class WebSocketAutomatedTrader:
                 # Sell order (real or simulation mode)
                 if self.config["mode"] == "real":
                     # Check actual holdings before selling
-                    actual_holding = self.api_client.get_amount(position.ticker)
+                    # First try myAsset data from WebSocket, then fallback to REST API
+                    actual_holding = self.account.get_coin_amount(position.ticker)
+
+                    if actual_holding <= 0:
+                        # Not in myAsset yet, try REST API
+                        actual_holding = self.api_client.get_amount(position.ticker)
+                        logger.debug(f"[SELL_CHECK] {position.ticker}: Got from REST API")
+                    else:
+                        logger.debug(f"[SELL_CHECK] {position.ticker}: Got from myAsset WebSocket")
+
                     logger.info(
                         f"[SELL_CHECK] {position.ticker} | Position Volume: {position.volume:.6f} | Actual Holding: {actual_holding:.6f}"
                     )
@@ -634,13 +663,8 @@ class WebSocketAutomatedTrader:
                         f"P&L={position.profit_pct:+.2f}%"
                     )
 
-                    # Update account balance after successful exit
-                    try:
-                        new_balance = self.api_client.get_balance("KRW")
-                        self.account.available_balance = new_balance
-                        logger.info(f"[ACCOUNT_UPDATE] After {exit_reason}: Balance updated to {new_balance:,.0f} KRW")
-                    except Exception as e:
-                        logger.warning(f"[ACCOUNT_UPDATE] Could not update balance after exit: {str(e)}")
+                    # Note: Account balance will be updated via myAsset WebSocket in real-time
+                    # No need for REST API polling after sell order
 
                     # Remove from active positions (closed position)
                     ticker = position.ticker

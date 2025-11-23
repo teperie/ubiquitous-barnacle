@@ -141,8 +141,15 @@ class AutoTradingOrchestrator:
             if not self.is_running:
                 return
 
-            # 자산 데이터를 trader의 account state에 반영
+            # Update trader's account state with real-time asset data
             self.trader.account.update_from_myasset(myasset_data)
+
+            # Log balance information for monitoring
+            logger.info(
+                f"[MYASSET_UPDATE] Available={self.trader.account.available_balance:,.0f} KRW | "
+                f"Locked={self.trader.account.locked_balance:,.0f} KRW | "
+                f"Coins={len(self.trader.account.coin_holdings)}"
+            )
 
         except Exception as e:
             logger.error(f"[Orchestrator] MyAsset update error: {str(e)}")
