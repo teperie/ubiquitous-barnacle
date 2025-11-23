@@ -360,7 +360,12 @@ class WebSocketAutomatedTrader:
                     logger.warning("[AutoTrader] Insufficient balance")
                     return None
 
-                volume = position_size_krw / entry_price
+                # Calculate expected volume accounting for Upbit trading fee (0.05%)
+                # The fee is deducted from the KRW amount before buying coins
+                # So actual_coins = (position_size_krw - fee) / entry_price
+                trading_fee_pct = get_config("trading", {}).get("trading_fee", 0.0005)  # 0.05%
+                position_size_after_fee = position_size_krw * (1 - trading_fee_pct)
+                volume = position_size_after_fee / entry_price
 
                 # Validate calculated volume
                 if volume <= 0 or volume > 1000000:  # Sanity check - crypto positions shouldn't be > 1M coins
@@ -394,7 +399,7 @@ class WebSocketAutomatedTrader:
                 try:
                     logger.info(
                         f"[ORDER_DETAILS] {ticker} | "
-                        f"Size={position_size_krw:,.0f} KRW | Volume={volume:.6f} | "
+                        f"Size={position_size_krw:,.0f} KRW | Volume={volume:.6f} (after {trading_fee_pct*100:.2f}% fee) | "
                         f"Price={entry_price:,.0f} | Confidence={pattern_confidence:.2f}"
                     )
                     logger.info(
@@ -449,10 +454,13 @@ class WebSocketAutomatedTrader:
                         # Update position with actual filled volume
                         if actual_filled_volume > 0:
                             position.volume = actual_filled_volume
+                            expected_volume = volume
+                            volume_diff = actual_filled_volume - expected_volume
                             logger.info(
                                 f"[FILL] Extracted volume from trades: {actual_filled_volume:.6f} coins | "
                                 f"Amount paid: {actual_filled_amount:,.0f} KRW | "
-                                f"Calculated volume was: {volume:.6f}"
+                                f"Expected volume (after fee): {expected_volume:.6f} | "
+                                f"Difference: {volume_diff:+.6f}"
                             )
                         else:
                             logger.warning(
