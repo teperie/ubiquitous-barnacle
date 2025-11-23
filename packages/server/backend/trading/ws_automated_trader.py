@@ -580,18 +580,16 @@ class WebSocketAutomatedTrader:
                 # Sell order (real or simulation mode)
                 if self.config["mode"] == "real":
                     # Check actual holdings before selling
-                    # First try myAsset data from WebSocket, then fallback to REST API
-                    actual_holding = self.account.get_coin_amount(position.ticker)
+                    # Always use REST API as source of truth for sell operations to avoid stale myAsset data
+                    actual_holding_rest = self.api_client.get_amount(position.ticker)
+                    actual_holding_myasset = self.account.get_coin_amount(position.ticker)
 
-                    if actual_holding <= 0:
-                        # Not in myAsset yet, try REST API
-                        actual_holding = self.api_client.get_amount(position.ticker)
-                        logger.debug(f"[SELL_CHECK] {position.ticker}: Got from REST API")
-                    else:
-                        logger.debug(f"[SELL_CHECK] {position.ticker}: Got from myAsset WebSocket")
+                    # Use REST API value as it's the most recent
+                    actual_holding = actual_holding_rest
 
                     logger.info(
-                        f"[SELL_CHECK] {position.ticker} | Position Volume: {position.volume:.6f} | Actual Holding: {actual_holding:.6f}"
+                        f"[SELL_CHECK] {position.ticker}: REST API={actual_holding_rest:.6f} | "
+                        f"myAsset={actual_holding_myasset:.6f} | Position Vol={position.volume:.6f}"
                     )
 
                     if actual_holding <= 0:
