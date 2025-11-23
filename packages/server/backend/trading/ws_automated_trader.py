@@ -612,12 +612,14 @@ class WebSocketAutomatedTrader:
                         return False
 
                     # Use actual holding amount for selling
-                    # Apply 0.1% safety margin to account for floating-point precision and micro-transactions
-                    safety_margin = 0.999  # Sell 99.9% of actual holding
-                    sell_volume = actual_holding * safety_margin
+                    # Account for Upbit trading fee (0.05%) when calculating sellable volume
+                    # Fee is deducted from proceeds, so we need to reduce sell volume accordingly
+                    trading_fee_pct = get_config("trading", {}).get("trading_fee", 0.0005)  # 0.05%
+                    # Adjust volume down by fee percentage to ensure we have enough to cover fees
+                    sell_volume = actual_holding * (1 - trading_fee_pct)
                     logger.info(
                         f"[MODE] REAL TRADING - Placing sell order | "
-                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (99.9% of {actual_holding:.6f}) | Price={position.current_price:.0f}"
+                        f"Ticker={position.ticker} | Sell Volume={sell_volume:.6f} (adjusted for {trading_fee_pct*100:.2f}% fee from {actual_holding:.6f}) | Price={position.current_price:.0f}"
                     )
                     order_result = self.api_client.sell_market_order(position.ticker, sell_volume)
                     if order_result:
