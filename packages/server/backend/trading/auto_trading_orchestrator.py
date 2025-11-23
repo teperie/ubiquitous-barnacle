@@ -30,6 +30,7 @@ class AutoTradingOrchestrator:
         pattern_detector,
         forbidden_filter,
         volume_analyzer,
+        trading_system=None,
     ):
         """
         Initialize orchestrator
@@ -42,6 +43,7 @@ class AutoTradingOrchestrator:
             pattern_detector: PatternDetector
             forbidden_filter: ForbiddenPatternFilter
             volume_analyzer: VolumeAnalyzer
+            trading_system: AutomatedTradingSystem (for statistics logging)
         """
         self.ws_client = ws_client
         self.api_client = api_client
@@ -50,9 +52,11 @@ class AutoTradingOrchestrator:
         self.pattern_detector = pattern_detector
         self.forbidden_filter = forbidden_filter
         self.volume_analyzer = volume_analyzer
+        self.trading_system = trading_system
 
         self.is_running = False
         self.processing_task: Optional[asyncio.Task] = None
+        self.last_stats_log_time = 0  # For periodic logging
 
         logger.info("[Orchestrator] Initialized")
 
@@ -314,9 +318,17 @@ class AutoTradingOrchestrator:
         return (max_price - min_price) / min_price
 
     async def _event_processing_loop(self) -> None:
-        """Background loop for non-blocking event processing"""
+        """Background loop for non-blocking event processing and periodic logging"""
+        log_interval = 60  # Log statistics every 60 seconds
         while self.is_running:
             try:
+                # Periodically log trading statistics (every 60 seconds)
+                current_time = datetime.now().timestamp()
+                if current_time - self.last_stats_log_time >= log_interval:
+                    if self.trading_system:
+                        self.trading_system.log_realtime_statistics()
+                    self.last_stats_log_time = current_time
+
                 await asyncio.sleep(1)  # Light background processing
 
             except asyncio.CancelledError:

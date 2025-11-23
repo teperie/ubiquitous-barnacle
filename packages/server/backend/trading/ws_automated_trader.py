@@ -709,24 +709,6 @@ class WebSocketAutomatedTrader:
                 logger.error(f"[AutoTrader] Monitoring error: {str(e)}")
                 await asyncio.sleep(1)
 
-    def get_session_stats(self) -> Dict:
-        """Get session statistics"""
-        total_trades = len([p for p in self.positions.values() if p.is_closed])
-        winning_trades = len([p for p in self.positions.values() if p.is_closed and p.profit_pct > 0])
-        total_pnl = sum([p.profit_krw for p in self.positions.values() if p.is_closed])
-
-        return {
-            "session_id": self.session_id,
-            "is_running": self.is_running,
-            "total_positions": len(self.positions),
-            "open_positions": len([p for p in self.positions.values() if p.is_active]),
-            "closed_positions": total_trades,
-            "winning_trades": winning_trades,
-            "win_rate": (winning_trades / total_trades * 100) if total_trades > 0 else 0,
-            "total_pnl_krw": total_pnl,
-            "entry_counts": dict(self.session_entry_count),
-        }
-
 
 # Global instance
 _trader: Optional[WebSocketAutomatedTrader] = None

@@ -123,7 +123,7 @@ class AutomatedTradingSystem:
                 ws_client=self.ws_client,
             )
 
-            # Initialize orchestrator
+            # Initialize orchestrator (pass self for statistics logging)
             self.orchestrator = AutoTradingOrchestrator(
                 ws_client=self.ws_client,
                 api_client=self.api_client,
@@ -132,6 +132,7 @@ class AutomatedTradingSystem:
                 pattern_detector=self.pattern_detector,
                 forbidden_filter=self.forbidden_filter,
                 volume_analyzer=self.volume_analyzer,
+                trading_system=self,
             )
 
             # Connect WebSocket with enabled coins (including private WebSocket for myAsset)
@@ -210,6 +211,49 @@ class AutomatedTradingSystem:
 
             # Calculate final metrics
             final_metrics = self.analytics.calculate_metrics(session_id)
+
+            # Log final statistics
+            if final_metrics:
+                logger.info("\n" + "="*80)
+                logger.info("[TRADING SESSION SUMMARY]")
+                logger.info("="*80)
+                logger.info(f"Session ID: {session_id}")
+                logger.info(f"Duration: {(final_metrics.end_time - final_metrics.start_time).total_seconds():.0f}s")
+                logger.info("")
+
+                # Trade Statistics
+                logger.info("[TRADE STATISTICS]")
+                logger.info(f"  Total Trades: {final_metrics.total_trades}")
+                logger.info(f"  Winning: {final_metrics.winning_trades} | Losing: {final_metrics.losing_trades} | Breakeven: {final_metrics.breakeven_trades}")
+                logger.info(f"  Win Rate: {final_metrics.win_rate:.1%}")
+                logger.info("")
+
+                # Pattern Statistics
+                logger.info("[PATTERN STATISTICS]")
+                logger.info(f"  Pattern A: {final_metrics.pattern_a_trades} trades | Win Rate: {final_metrics.pattern_metrics['A']['win_rate']:.1%} | Avg Profit: {final_metrics.pattern_metrics['A']['avg_profit']:,.0f} KRW")
+                logger.info(f"  Pattern B: {final_metrics.pattern_b_trades} trades | Win Rate: {final_metrics.pattern_metrics['B']['win_rate']:.1%} | Avg Profit: {final_metrics.pattern_metrics['B']['avg_profit']:,.0f} KRW")
+                logger.info(f"  Pattern C: {final_metrics.pattern_c_trades} trades | Win Rate: {final_metrics.pattern_metrics['C']['win_rate']:.1%} | Avg Profit: {final_metrics.pattern_metrics['C']['avg_profit']:,.0f} KRW")
+                logger.info("")
+
+                # Exit Statistics
+                logger.info("[EXIT STATISTICS]")
+                logger.info(f"  Take Profit: {final_metrics.tp_exits} | Stop Loss: {final_metrics.sl_exits} | Time Limit: {final_metrics.time_exits} | Manual: {final_metrics.manual_exits}")
+                logger.info("")
+
+                # Profitability
+                logger.info("[PROFITABILITY]")
+                logger.info(f"  Net Profit: {final_metrics.net_profit_krw:,.0f} KRW")
+                logger.info(f"  Total Profit: {final_metrics.total_profit_krw:,.0f} KRW | Total Loss: {final_metrics.total_loss_krw:,.0f} KRW")
+                logger.info(f"  Avg Win: {final_metrics.avg_win_krw:,.0f} KRW | Avg Loss: {final_metrics.avg_loss_krw:,.0f} KRW")
+                logger.info(f"  Profit Factor: {final_metrics.profit_factor:.2f}")
+                logger.info("")
+
+                # Risk Metrics
+                logger.info("[RISK METRICS]")
+                logger.info(f"  Max Drawdown: {final_metrics.max_drawdown:.1%}")
+                logger.info(f"  Max Consecutive Losses: {final_metrics.max_consecutive_losses}")
+                logger.info(f"  Avg Holding Time: {final_metrics.avg_holding_seconds:.1f}s")
+                logger.info("="*80)
 
             # Update database if available
             if self.repository and final_metrics:
@@ -296,6 +340,64 @@ class AutomatedTradingSystem:
             return {}
 
         return self.analytics.get_session_summary(self.current_session_id)
+
+    def log_realtime_statistics(self) -> None:
+        """Log current session statistics to console (for monitoring during session)"""
+        if not self.current_session_id or not self.trader:
+            return
+
+        try:
+            # Get current metrics from analytics
+            metrics = self.analytics.calculate_metrics(self.current_session_id)
+            if not metrics:
+                return
+
+            # Get active positions
+            active_positions = len([p for p in self.trader.positions.values() if p.is_active])
+
+            # Log statistics
+            logger.info("\n" + "="*80)
+            logger.info("[TRADING SESSION STATISTICS - LIVE]")
+            logger.info("="*80)
+
+            # Trade Statistics
+            logger.info("[TRADE STATISTICS]")
+            logger.info(f"  Total Trades: {metrics.total_trades} | Active Positions: {active_positions}")
+            logger.info(f"  Winning: {metrics.winning_trades} | Losing: {metrics.losing_trades} | Breakeven: {metrics.breakeven_trades}")
+            if metrics.total_trades > 0:
+                logger.info(f"  Win Rate: {metrics.win_rate:.1%}")
+            logger.info("")
+
+            # Pattern Statistics
+            logger.info("[PATTERN STATISTICS]")
+            logger.info(f"  Pattern A: {metrics.pattern_a_trades} trades | Win Rate: {metrics.pattern_metrics['A']['win_rate']:.1%}")
+            logger.info(f"  Pattern B: {metrics.pattern_b_trades} trades | Win Rate: {metrics.pattern_metrics['B']['win_rate']:.1%}")
+            logger.info(f"  Pattern C: {metrics.pattern_c_trades} trades | Win Rate: {metrics.pattern_metrics['C']['win_rate']:.1%}")
+            logger.info("")
+
+            # Exit Statistics
+            logger.info("[EXIT STATISTICS]")
+            logger.info(f"  TP: {metrics.tp_exits} | SL: {metrics.sl_exits} | Time: {metrics.time_exits} | Manual: {metrics.manual_exits}")
+            logger.info("")
+
+            # Profitability
+            logger.info("[PROFITABILITY]")
+            logger.info(f"  Net Profit: {metrics.net_profit_krw:,.0f} KRW")
+            logger.info(f"  Total Profit: {metrics.total_profit_krw:,.0f} KRW | Total Loss: {metrics.total_loss_krw:,.0f} KRW")
+            if metrics.total_trades > 0:
+                logger.info(f"  Avg Win: {metrics.avg_win_krw:,.0f} KRW | Avg Loss: {metrics.avg_loss_krw:,.0f} KRW")
+                logger.info(f"  Profit Factor: {metrics.profit_factor:.2f}")
+            logger.info("")
+
+            # Risk Metrics
+            logger.info("[RISK METRICS]")
+            logger.info(f"  Max Drawdown: {metrics.max_drawdown:.1%}")
+            logger.info(f"  Max Consecutive Losses: {metrics.max_consecutive_losses}")
+            logger.info(f"  Avg Holding Time: {metrics.avg_holding_seconds:.1f}s")
+            logger.info("="*80)
+
+        except Exception as e:
+            logger.warning(f"[AutoTradingSystem] Failed to log real-time statistics: {str(e)}")
 
     def get_active_positions(self) -> list:
         """Get active positions"""
