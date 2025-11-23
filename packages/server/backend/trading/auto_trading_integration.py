@@ -437,7 +437,55 @@ class AutomatedTradingSystem:
         if not self.current_session_id:
             return {}
 
+        # Sync any positions that weren't recorded through normal flow
+        self.sync_positions_to_analytics()
+
         return self.analytics.get_session_summary(self.current_session_id)
+
+    def sync_positions_to_analytics(self) -> None:
+        """
+        Sync current trader positions to analytics.
+        This ensures that positions that were created are included in statistics
+        even if record_trade_entry/exit weren't called.
+        """
+        if not self.current_session_id or not self.trader:
+            return
+
+        try:
+            # Get all positions (both active and closed)
+            for position_id, position in self.trader.positions.items():
+                # Check if this position is already recorded in analytics
+                metrics = self.analytics.session_metrics.get(self.current_session_id)
+                if not metrics:
+                    return
+
+                # Check if position already exists in trades
+                trade_exists = any(t.trade_id == position_id for t in metrics.trades)
+
+                if not trade_exists and position.is_closed:
+                    # Record this closed position if not already recorded
+                    logger.debug(f"[Analytics] Auto-syncing closed position {position_id}")
+
+                    # Record entry
+                    self.analytics.record_entry(
+                        session_id=self.current_session_id,
+                        trade_id=position_id,
+                        ticker=position.ticker,
+                        pattern_type=position.pattern_type,
+                        entry_price=position.entry_price,
+                    )
+
+                    # Record exit
+                    if position.exit_price and position.exit_reason:
+                        self.analytics.record_exit(
+                            session_id=self.current_session_id,
+                            trade_id=position_id,
+                            exit_price=position.exit_price,
+                            exit_reason=position.exit_reason,
+                        )
+
+        except Exception as e:
+            logger.warning(f"[Analytics] Failed to sync positions: {str(e)}")
 
     # ============================================================================
     # Trade Recording (called by orchestrator)
