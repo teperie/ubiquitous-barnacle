@@ -113,25 +113,46 @@ async def main():
 
         try:
             while True:
-                stats = system.get_statistics()
-                positions = system.get_active_positions()
+                try:
+                    stats = system.get_statistics()
+                    positions = system.get_active_positions()
 
-                elapsed = (datetime.now() - start_time).total_seconds()
-                elapsed_str = f"{int(elapsed // 3600):02d}:{int((elapsed % 3600) // 60):02d}:{int(elapsed % 60):02d}"
+                    elapsed = (datetime.now() - start_time).total_seconds()
+                    elapsed_str = f"{int(elapsed // 3600):02d}:{int((elapsed % 3600) // 60):02d}:{int(elapsed % 60):02d}"
 
-                logger.info(f"\n[{elapsed_str}] Trading Status")
-                logger.info(f"  Positions: {len(positions)}")
-                logger.info(f"  Total trades: {stats['trades']['total']}")
-                logger.info(f"  Win rate: {stats['trades']['win_rate']}")
-                logger.info(f"  Net P&L: {stats['profitability']['net_profit_krw']:.0f} KRW")
+                    logger.info(f"\n[{elapsed_str}] Trading Status")
+                    logger.info(f"  Active Positions: {len(positions)}")
 
-                if stats['patterns']:
-                    logger.info(f"  Pattern Performance:")
-                    for pattern, data in stats['patterns'].items():
-                        logger.info(
-                            f"    Pattern {pattern}: {data['trades']} trades, "
-                            f"{data['win_rate']}, {data['avg_profit']}"
-                        )
+                    # Safely access stats with defaults
+                    if stats and 'trades' in stats:
+                        total_trades = stats['trades'].get('total', 0)
+                        win_rate = stats['trades'].get('win_rate', '0.0%')
+                        logger.info(f"  Total Trades: {total_trades}")
+                        logger.info(f"  Win Rate: {win_rate}")
+                    else:
+                        logger.info(f"  Total Trades: 0")
+                        logger.info(f"  Win Rate: 0.0%")
+
+                    if stats and 'profitability' in stats:
+                        net_profit = stats['profitability'].get('net_profit_krw', 0)
+                        logger.info(f"  Net P&L: {net_profit:,.0f} KRW")
+                    else:
+                        logger.info(f"  Net P&L: 0 KRW")
+
+                    if stats and 'patterns' in stats and stats['patterns']:
+                        logger.info(f"  Pattern Performance:")
+                        for pattern, data in stats['patterns'].items():
+                            pattern_trades = data.get('trades', 0)
+                            pattern_wr = data.get('win_rate', '0.0%')
+                            pattern_profit = data.get('avg_profit', '0 KRW')
+                            logger.info(
+                                f"    Pattern {pattern}: {pattern_trades} trades, "
+                                f"WR={pattern_wr}, Avg={pattern_profit}"
+                            )
+
+                except Exception as e:
+                    logger.error(f"Error displaying statistics: {str(e)}", exc_info=False)
+                    logger.info(f"  [Statistics unavailable - {str(e).__class__.__name__}]")
 
                 await asyncio.sleep(check_interval)
 
@@ -143,19 +164,31 @@ async def main():
             summary = await system.stop_session()
 
             logger.info("\nFinal Results:")
-            logger.info(f"  Total trades: {summary['trades']['total']}")
-            logger.info(f"  Winning: {summary['trades']['winning']}")
-            logger.info(f"  Losing: {summary['trades']['losing']}")
-            logger.info(f"  Win rate: {summary['trades']['win_rate']}")
-            logger.info(f"  Net P&L: {summary['profitability']['net_profit_krw']:.0f} KRW")
-            logger.info(f"  Profit factor: {summary['profitability']['profit_factor']:.2f}x")
+            if summary and 'trades' in summary:
+                logger.info(f"  Total trades: {summary['trades'].get('total', 0)}")
+                logger.info(f"  Winning: {summary['trades'].get('winning', 0)}")
+                logger.info(f"  Losing: {summary['trades'].get('losing', 0)}")
+                logger.info(f"  Win rate: {summary['trades'].get('win_rate', '0.0%')}")
+            else:
+                logger.info(f"  Total trades: 0")
+                logger.info(f"  Winning: 0")
+                logger.info(f"  Losing: 0")
+                logger.info(f"  Win rate: 0.0%")
 
-            logger.info(f"\n  Final Pattern Performance:")
-            for pattern, data in summary['patterns'].items():
-                logger.info(
-                    f"    Pattern {pattern}: {data['trades']} trades, "
-                    f"win_rate {data['win_rate']}, {data['avg_profit']}"
-                )
+            if summary and 'profitability' in summary:
+                logger.info(f"  Net P&L: {summary['profitability'].get('net_profit_krw', 0):,.0f} KRW")
+                logger.info(f"  Profit factor: {summary['profitability'].get('profit_factor', '0.00')}x")
+            else:
+                logger.info(f"  Net P&L: 0 KRW")
+                logger.info(f"  Profit factor: 0.00x")
+
+            if summary and 'patterns' in summary and summary['patterns']:
+                logger.info(f"\n  Final Pattern Performance:")
+                for pattern, data in summary['patterns'].items():
+                    logger.info(
+                        f"    Pattern {pattern}: {data.get('trades', 0)} trades, "
+                        f"win_rate {data.get('win_rate', '0.0%')}, {data.get('avg_profit', '0 KRW')}"
+                    )
 
             logger.info(f"\n  Session ended at: {datetime.now().isoformat()}")
             logger.info("=" * 80)
