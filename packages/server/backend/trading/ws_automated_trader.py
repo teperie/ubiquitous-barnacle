@@ -518,50 +518,24 @@ class WebSocketAutomatedTrader:
                                 f"Amount={trade.get('amount', 0)} | Funds={trade.get('funds', 0)} | Price={trade.get('price', 0)}"
                             )
 
-                        # Update position with actual filled volume
+                        # Use actual filled volume from order response (not calculated)
+                        # This avoids floating-point precision errors
                         if actual_filled_volume > 0:
                             position.volume = actual_filled_volume
                             expected_volume = volume
                             volume_diff = actual_filled_volume - expected_volume
                             logger.info(
-                                f"[FILL] Extracted volume from trades: {actual_filled_volume:.6f} coins | "
+                                f"[FILL] Using actual filled volume from order: {actual_filled_volume:.6f} coins | "
                                 f"Amount paid: {actual_filled_amount:,.0f} KRW | "
-                                f"Expected volume (after fee): {expected_volume:.6f} | "
+                                f"Calculated was (after fee): {expected_volume:.6f} | "
                                 f"Difference: {volume_diff:+.6f}"
                             )
                         else:
+                            # If no fill data in response, calculate as fallback
+                            position.volume = volume
                             logger.warning(
                                 f"[FILL] No volume in trades array! Trades count: {order_trades_count} | "
-                                f"Using calculated volume {volume:.6f}"
-                            )
-
-                        # Verify actual coin holding using 3-source hierarchy:
-                        # 1. myAsset WebSocket (real-time)
-                        # 2. REST API get_balance (fallback)
-                        # 3. Error if all sources fail
-                        try:
-                            verified_holding = await self._get_verified_holding(ticker)
-
-                            if verified_holding > 0:
-                                logger.warning(
-                                    f"[HOLDING_VERIFIED] {ticker}: Verified holding={verified_holding:.6f} coins | "
-                                    f"Calculated was {position.volume:.6f} | "
-                                    f"Difference: {verified_holding - position.volume:+.6f}"
-                                )
-                                # Replace calculated volume with verified actual holding
-                                position.volume = verified_holding
-                            else:
-                                # All verification sources failed
-                                logger.error(
-                                    f"[HOLDING_VERIFICATION_FAILED] {ticker}: Could not verify holding from any source! "
-                                    f"Will use calculated volume {position.volume:.6f} (risky - may cause sell failures)"
-                                )
-                                # Continue with calculated volume as last resort, but log warning
-                        except Exception as e:
-                            logger.error(
-                                f"[HOLDING_VERIFICATION_ERROR] {ticker}: Exception during holding verification: {str(e)} | "
-                                f"Will use calculated volume {position.volume:.6f} (risky)",
-                                exc_info=True
+                                f"Using calculated volume {volume:.6f} as fallback (may cause sell issues)"
                             )
 
                         position.status = TradeStatus.ENTERED
@@ -654,19 +628,20 @@ class WebSocketAutomatedTrader:
                 # Get actual current holding to handle multiple positions safely
                 current_holding = await self._get_verified_holding(ticker)
 
-                # Use the minimum of (position volume, actual holding) for safety
-                # This handles multi-position scenarios where other positions may have been partially sold
+                # Always use actual current holding (not position.volume which was from past calculation)
+                # This avoids floating-point precision errors and handles multiple positions correctly
                 if current_holding > 0:
-                    sell_volume = min(volume_to_sell, current_holding)
+                    # Sell all available coins (use actual holding, not position.volume)
+                    sell_volume = current_holding
                     logger.warning(
-                        f"[SELL_CHECK] {ticker}: Position volume={volume_to_sell:.6f}, "
-                        f"Current holding={current_holding:.6f}, "
-                        f"Selling={sell_volume:.6f}"
+                        f"[SELL_CHECK] {ticker}: Position recorded volume={volume_to_sell:.6f} coins, "
+                        f"Current actual holding={current_holding:.6f} coins | "
+                        f"Will sell actual holding={sell_volume:.6f}"
                     )
-                    if sell_volume < volume_to_sell:
+                    if abs(sell_volume - volume_to_sell) > 0.0001:  # More than tiny rounding error
                         logger.warning(
-                            f"[SELL_ADJUSTED] {ticker}: Reduced sell volume from {volume_to_sell:.6f} to {sell_volume:.6f} "
-                            f"(other positions may have been partially sold)"
+                            f"[SELL_MISMATCH] {ticker}: Volume mismatch - position recorded {volume_to_sell:.6f} but actually have {current_holding:.6f} "
+                            f"(difference: {current_holding - volume_to_sell:+.6f} coins)"
                         )
                 else:
                     # No coins in account - this is a real error
