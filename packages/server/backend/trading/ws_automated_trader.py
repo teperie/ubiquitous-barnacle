@@ -273,8 +273,16 @@ class WebSocketAutomatedTrader:
 
     def can_enter_ticker(self, ticker: str) -> bool:
         """Check if can enter position for this ticker"""
-        # Entry limit removed - allow unlimited positions per coin
-        # This avoids multi-position volume tracking issues
+        # Check max entries per coin limit from config
+        max_entries = self.config.get("max_entries_per_coin", 2)
+        current_entries = len(self.ticker_positions.get(ticker, []))
+
+        if current_entries >= max_entries:
+            logger.warning(
+                f"[ENTRY_LIMIT] {ticker}: Already have {current_entries} position(s), max is {max_entries}"
+            )
+            return False
+
         return True
 
     def calculate_position_size(self) -> float:
