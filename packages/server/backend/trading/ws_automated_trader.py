@@ -617,20 +617,20 @@ class WebSocketAutomatedTrader:
                 # Get actual current holding to handle multiple positions safely
                 current_holding = await self._get_verified_holding(ticker)
 
-                # Always use actual current holding (not position.volume which was from past calculation)
-                # This avoids floating-point precision errors and handles multiple positions correctly
+                # For multiple positions on same coin: only sell this position's share
+                # Use minimum of (this position's volume, actual holding)
+                # This ensures we don't sell more than we actually own
                 if current_holding > 0:
-                    # Sell all available coins (use actual holding, not position.volume)
-                    sell_volume = current_holding
+                    sell_volume = min(volume_to_sell, current_holding)
                     logger.warning(
-                        f"[SELL_CHECK] {ticker}: Position recorded volume={volume_to_sell:.6f} coins, "
+                        f"[SELL_CHECK] {ticker}: Position {position_id} recorded volume={volume_to_sell:.6f} coins, "
                         f"Current actual holding={current_holding:.6f} coins | "
-                        f"Will sell actual holding={sell_volume:.6f}"
+                        f"Will sell={sell_volume:.6f} (min of the two)"
                     )
-                    if abs(sell_volume - volume_to_sell) > 0.0001:  # More than tiny rounding error
+                    if sell_volume < volume_to_sell:
                         logger.warning(
-                            f"[SELL_MISMATCH] {ticker}: Volume mismatch - position recorded {volume_to_sell:.6f} but actually have {current_holding:.6f} "
-                            f"(difference: {current_holding - volume_to_sell:+.6f} coins)"
+                            f"[SELL_ADJUSTED] {ticker}: Reduced sell volume from {volume_to_sell:.6f} to {sell_volume:.6f} "
+                            f"(other positions may own some of the coins, or floating-point mismatch)"
                         )
                 else:
                     # No coins in account - this is a real error
