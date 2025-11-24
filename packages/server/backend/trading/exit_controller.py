@@ -78,14 +78,19 @@ class ExitController:
 
     async def _monitoring_loop(self) -> None:
         """Main monitoring loop - runs continuously"""
+        loop_count = 0
         while self.is_monitoring:
             try:
                 current_time = datetime.now()
+                loop_count += 1
 
                 # Check all active positions
                 active_positions = list(self.trader.positions.keys())
+
                 if active_positions:
-                    logger.debug(f"[ExitController] Monitoring {len(active_positions)} positions")
+                    # Log every 10 loops (every 1 second) to avoid spam
+                    if loop_count % 10 == 0:
+                        logger.info(f"[MONITOR_LOOP] Checking {len(active_positions)} position(s)")
 
                 for position_id in active_positions:
                     position = self.trader.positions.get(position_id)
@@ -100,6 +105,14 @@ class ExitController:
                         current_price = latest_tick[-1].trade_price
                         position.update_price(current_price, current_time)
 
+                        # Log position status every 10 loops (1 second)
+                        if loop_count % 10 == 0:
+                            logger.info(
+                                f"[POSITION_STATUS] {position_id} ({ticker}): "
+                                f"Hold={position.hold_seconds:.1f}s/Max={position.max_hold_time_seconds}s, "
+                                f"Price={current_price:.0f}, TP={position.take_profit_price:.0f}, SL={position.stop_loss_price:.0f}"
+                            )
+
                         # Check exit conditions
                         exit_signal = self._check_exit_conditions(position)
 
@@ -108,7 +121,7 @@ class ExitController:
                             result = await self._execute_exit(position, exit_signal)
                             logger.warning(f"[SIGNAL_RESULT] {position_id}: Exit {'SUCCESS' if result else 'FAILED'}")
                     else:
-                        logger.warning(f"[ExitController] No price data for {ticker}")
+                        logger.warning(f"[MONITOR_ERROR] No price data for {ticker}")
 
                 # Monitoring interval: 100ms (10x per second)
                 await asyncio.sleep(0.1)
@@ -132,9 +145,9 @@ class ExitController:
 
         # Priority 1: Time-based exit (max hold time exceeded)
         if position.hold_seconds >= position.max_hold_time_seconds:
-            logger.info(
-                f"[ExitController] {position.ticker}: TIME EXIT "
-                f"({position.hold_seconds:.1f}s >= {position.max_hold_time_seconds}s)"
+            logger.warning(
+                f"[TIME_EXIT_SIGNAL] {position.ticker} ({position.position_id}): "
+                f"Hold time {position.hold_seconds:.1f}s >= Max {position.max_hold_time_seconds}s"
             )
             return ExitSignal.TIME_LIMIT
 
@@ -142,21 +155,24 @@ class ExitController:
         if current_price <= position.stop_loss_price:
             loss_pct = ((current_price - entry_price) / entry_price) * 100
             logger.warning(
-                f"[ExitController] {position.ticker}: STOP LOSS "
-                f"(Price {current_price:.0f} <= SL {position.stop_loss_price:.0f}, "
-                f"Loss {loss_pct:.2f}%)"
+                f"[SL_EXIT_SIGNAL] {position.ticker} ({position.position_id}): "
+                f"Price {current_price:.0f} <= SL {position.stop_loss_price:.0f}, "
+                f"Loss {loss_pct:.2f}%"
             )
             return ExitSignal.STOP_LOSS
 
         # Priority 3: Take Profit (profit target reached)
         if current_price >= position.take_profit_price:
             profit_pct = ((current_price - entry_price) / entry_price) * 100
-            logger.info(
-                f"[ExitController] {position.ticker}: TAKE PROFIT "
-                f"(Price {current_price:.0f} >= TP {position.take_profit_price:.0f}, "
-                f"Profit {profit_pct:.2f}%)"
+            logger.warning(
+                f"[TP_EXIT_SIGNAL] {position.ticker} ({position.position_id}): "
+                f"Price {current_price:.0f} >= TP {position.take_profit_price:.0f}, "
+                f"Profit {profit_pct:.2f}%"
             )
             return ExitSignal.TAKE_PROFIT
+
+        # Debug: Show position monitoring status (only for first few checks per position per minute to avoid spam)
+        # logger.debug(f"[CHECK_EXIT] {position.ticker}: Hold={position.hold_seconds:.1f}s/{position.max_hold_time_seconds}s, Price={current_price:.0f}, TP={position.take_profit_price:.0f}, SL={position.stop_loss_price:.0f}")
 
         # No exit condition
         return ExitSignal.MANUAL
