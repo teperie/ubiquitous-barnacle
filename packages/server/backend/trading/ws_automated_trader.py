@@ -318,18 +318,19 @@ class WebSocketAutomatedTrader:
 
     async def _get_verified_holding(self, ticker: str) -> float:
         """
-        Get verified coin holding using 3-source hierarchy:
-        1. myAsset WebSocket (real-time)
-        2. REST API call to get_balance (fallback)
-        3. Error if all sources fail
+        Get verified coin holding (actual coin count, NOT KRW price) using 2-source hierarchy:
+        1. myAsset WebSocket (real-time, coin count)
+        2. REST API get_balances (fallback, actual balance in coins)
+
+        NOTE: get_amount() returns KRW total value, NOT coin count - DO NOT USE for selling
 
         Args:
             ticker: Cryptocurrency ticker (e.g., KRW-BTC)
 
         Returns:
-            Verified holding amount in coins, or 0.0 if verification fails
+            Verified holding amount in COINS (actual count), or 0.0 if verification fails
         """
-        # Source 1: Try myAsset WebSocket (fastest, real-time)
+        # Source 1: Try myAsset WebSocket (fastest, real-time, returns coin count)
         try:
             holding_from_myasset = self.account.get_coin_amount(ticker)
             if holding_from_myasset > 0:
@@ -340,20 +341,8 @@ class WebSocketAutomatedTrader:
         except Exception as e:
             logger.warning(f"[VERIFY_HOLDING] {ticker}: myAsset lookup failed: {str(e)}")
 
-        # Source 2: Try REST API get_balance (fallback)
-        try:
-            # Extract currency from ticker (e.g., "BTC" from "KRW-BTC")
-            currency = ticker.split("-")[-1] if "-" in ticker else ticker
-            holding_from_rest = self.api_client.get_amount(currency)
-            if holding_from_rest > 0:
-                logger.info(
-                    f"[VERIFY_HOLDING] {ticker}: REST API returned {holding_from_rest:.6f} coins (Source: get_amount)"
-                )
-                return holding_from_rest
-        except Exception as e:
-            logger.error(f"[VERIFY_HOLDING] {ticker}: REST API get_amount failed: {str(e)}")
-
-        # Try alternative REST API method: get_balances
+        # Source 2: Try REST API get_balances (returns actual coin count, not KRW price)
+        # NOTE: DO NOT use get_amount() - it returns KRW total value, not coin count!
         try:
             balances = self.api_client.get_balances()
             if balances:
@@ -369,10 +358,10 @@ class WebSocketAutomatedTrader:
         except Exception as e:
             logger.error(f"[VERIFY_HOLDING] {ticker}: REST API get_balances failed: {str(e)}")
 
-        # Source 3: All sources failed
+        # All sources failed
         logger.error(
             f"[VERIFY_HOLDING] {ticker}: Could not verify holding from any source "
-            f"(myAsset=0 or missing, get_amount failed, get_balances failed)"
+            f"(myAsset returned 0, get_balances failed or returned 0)"
         )
         return 0.0
 
