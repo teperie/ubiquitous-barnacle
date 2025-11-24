@@ -104,8 +104,9 @@ class ExitController:
                         exit_signal = self._check_exit_conditions(position)
 
                         if exit_signal != ExitSignal.MANUAL:
-                            logger.info(f"[ExitController] Executing exit for {position_id}: {exit_signal.value}")
-                            await self._execute_exit(position, exit_signal)
+                            logger.warning(f"[SIGNAL_DETECTED] {position_id} ({ticker}): {exit_signal.value} - Executing exit")
+                            result = await self._execute_exit(position, exit_signal)
+                            logger.warning(f"[SIGNAL_RESULT] {position_id}: Exit {'SUCCESS' if result else 'FAILED'}")
                     else:
                         logger.warning(f"[ExitController] No price data for {ticker}")
 

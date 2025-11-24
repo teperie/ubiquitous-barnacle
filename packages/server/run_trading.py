@@ -150,6 +150,18 @@ async def main():
                                 f"WR={pattern_wr}, Avg={pattern_profit}"
                             )
 
+                except RuntimeError as e:
+                    # Critical error - sell failure, stop program immediately
+                    if "CRITICAL" in str(e):
+                        logger.critical(f"\n{'='*80}")
+                        logger.critical(f"CRITICAL SYSTEM ERROR: {str(e)}")
+                        logger.critical(f"{'='*80}")
+                        logger.critical(f"Stopping trading program due to critical error")
+                        logger.critical(f"{'='*80}\n")
+                        raise  # Re-raise to trigger KeyboardInterrupt handler
+                    else:
+                        logger.error(f"Runtime error: {str(e)}", exc_info=False)
+
                 except Exception as e:
                     logger.error(f"Error displaying statistics: {str(e)}", exc_info=False)
                     logger.info(f"  [Statistics unavailable - {str(e).__class__.__name__}]")
