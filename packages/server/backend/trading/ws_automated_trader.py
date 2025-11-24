@@ -770,8 +770,9 @@ class WebSocketAutomatedTrader:
                         ]
                         logger.debug(f"[AutoTrader] Removed {position_id} from ticker positions. Remaining: {len(self.ticker_positions[ticker])}")
 
-                    # Keep in self.positions but mark as closed (for analytics)
-                    logger.info(f"[AutoTrader] Position {position_id} closed and archived")
+                    # Remove from positions dict to stop monitoring
+                    del self.positions[position_id]
+                    logger.info(f"[AutoTrader] Position {position_id} closed and removed from monitoring")
 
                 return True
             else:

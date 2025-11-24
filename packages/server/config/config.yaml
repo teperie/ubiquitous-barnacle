@@ -39,8 +39,8 @@ trading:
   stop_loss_pct: [-0.007, -0.003]  # -0.7% to -0.3% SL range
 
   # Position management
-  min_hold_time_seconds: 10     # Minimum hold time
-  max_hold_time_seconds: 40     # Maximum hold time (close if not exited)
+  min_hold_time_seconds: 1     # Minimum hold time
+  max_hold_time_seconds: 5     # Maximum hold time (close if not exited)
   max_entries_per_coin: 2       # Maximum concurrent positions per ticker
 
   # Trading hours window (24-hour format)
