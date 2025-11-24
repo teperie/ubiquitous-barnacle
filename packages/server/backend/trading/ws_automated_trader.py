@@ -652,14 +652,30 @@ class WebSocketAutomatedTrader:
 
             # Sell order (real or simulation mode) - OUTSIDE of lock to avoid blocking
             if self.config["mode"] == "real":
-                # Use position.volume which was verified during entry
-                # (position.volume was set to verified holding at entry time)
-                sell_volume = volume_to_sell
+                # Get actual current holding to handle multiple positions safely
+                current_holding = await self._get_verified_holding(ticker)
 
-                logger.warning(
-                    f"[SELL_CHECK] {ticker}: Using position volume={sell_volume:.6f} "
-                    f"(verified during entry)"
-                )
+                # Use the minimum of (position volume, actual holding) for safety
+                # This handles multi-position scenarios where other positions may have been partially sold
+                if current_holding > 0:
+                    sell_volume = min(volume_to_sell, current_holding)
+                    logger.warning(
+                        f"[SELL_CHECK] {ticker}: Position volume={volume_to_sell:.6f}, "
+                        f"Current holding={current_holding:.6f}, "
+                        f"Selling={sell_volume:.6f}"
+                    )
+                    if sell_volume < volume_to_sell:
+                        logger.warning(
+                            f"[SELL_ADJUSTED] {ticker}: Reduced sell volume from {volume_to_sell:.6f} to {sell_volume:.6f} "
+                            f"(other positions may have been partially sold)"
+                        )
+                else:
+                    # No coins in account - this is a real error
+                    logger.error(
+                        f"[SELL_ERROR] {ticker}: No coins available to sell! "
+                        f"Position shows {volume_to_sell:.6f} but account has 0"
+                    )
+                    raise RuntimeError(f"CRITICAL: Position {position_id} shows {volume_to_sell:.6f} coins but account is empty")
 
                 logger.warning(
                     f"[SELL_ORDER] PLACING - Ticker={ticker} | Volume={sell_volume:.6f} | Price={current_price:.0f}"
