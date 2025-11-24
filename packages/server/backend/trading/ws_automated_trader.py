@@ -273,11 +273,8 @@ class WebSocketAutomatedTrader:
 
     def can_enter_ticker(self, ticker: str) -> bool:
         """Check if can enter position for this ticker"""
-        entry_count = self.session_entry_count.get(ticker, 0)
-        if entry_count >= self.config["max_entries_per_coin"]:
-            logger.warning(f"[AutoTrader] {ticker}: Max entries ({self.config['max_entries_per_coin']}) reached")
-            return False
-
+        # Entry limit removed - allow unlimited positions per coin
+        # This avoids multi-position volume tracking issues
         return True
 
     def calculate_position_size(self) -> float:
@@ -570,7 +567,6 @@ class WebSocketAutomatedTrader:
                         position.status = TradeStatus.ENTERED
                         self.positions[position_id] = position
                         self.ticker_positions[ticker].append(position_id)
-                        self.session_entry_count[ticker] += 1
 
                         logger.info(
                             f"[AutoTrader] Entered {ticker} (Pattern {pattern_type}): "
@@ -579,8 +575,7 @@ class WebSocketAutomatedTrader:
                         )
                         logger.info(
                             f"[AutoTrader] Position registered: {position_id} | "
-                            f"Active positions for {ticker}: {len(self.ticker_positions[ticker])} | "
-                            f"Session entries for {ticker}: {self.session_entry_count[ticker]}"
+                            f"Active positions for {ticker}: {len(self.ticker_positions[ticker])}"
                         )
 
                         return position_id
@@ -657,30 +652,14 @@ class WebSocketAutomatedTrader:
 
             # Sell order (real or simulation mode) - OUTSIDE of lock to avoid blocking
             if self.config["mode"] == "real":
-                # CRITICAL: Verify actual holding before selling using 3-source hierarchy
-                # This ensures we sell exactly what we own (not what we think we own)
-                verified_holding = await self._get_verified_holding(ticker)
+                # Use position.volume which was verified during entry
+                # (position.volume was set to verified holding at entry time)
+                sell_volume = volume_to_sell
 
-                if verified_holding > 0:
-                    sell_volume = verified_holding
-                    logger.warning(
-                        f"[SELL_CHECK] {ticker}: Position volume={volume_to_sell:.6f} | "
-                        f"Verified actual holding={verified_holding:.6f} | "
-                        f"Using verified amount={sell_volume:.6f}"
-                    )
-                    if abs(verified_holding - volume_to_sell) > 0.0001:  # More than 0.0001 coin difference
-                        logger.warning(
-                            f"[VOLUME_MISMATCH] {ticker}: Position recorded {volume_to_sell:.6f} but "
-                            f"actual holding is {verified_holding:.6f} | Difference: {verified_holding - volume_to_sell:+.6f} coins"
-                        )
-                else:
-                    # Verification failed - fallback to position.volume as last resort
-                    sell_volume = volume_to_sell
-                    logger.error(
-                        f"[SELL_VERIFY_FAILED] {ticker}: Could not verify actual holding! "
-                        f"All sources (myAsset, REST API) failed or returned 0 | "
-                        f"Attempting sell with position volume={sell_volume:.6f} (HIGH RISK)"
-                    )
+                logger.warning(
+                    f"[SELL_CHECK] {ticker}: Using position volume={sell_volume:.6f} "
+                    f"(verified during entry)"
+                )
 
                 logger.warning(
                     f"[SELL_ORDER] PLACING - Ticker={ticker} | Volume={sell_volume:.6f} | Price={current_price:.0f}"
@@ -775,15 +754,6 @@ class WebSocketAutomatedTrader:
                             pid for pid in self.ticker_positions[ticker] if pid != position_id
                         ]
                         logger.debug(f"[AutoTrader] Removed {position_id} from ticker positions. Remaining: {len(self.ticker_positions[ticker])}")
-
-                    # Decrement session entry count to allow new entries for this ticker
-                    if ticker in self.session_entry_count and self.session_entry_count[ticker] > 0:
-                        self.session_entry_count[ticker] -= 1
-                        logger.info(
-                            f"[AutoTrader] Decremented entry count for {ticker}: "
-                            f"{self.session_entry_count[ticker] + 1} → {self.session_entry_count[ticker]} "
-                            f"(now can enter if < max_entries)"
-                        )
 
                     # Keep in self.positions but mark as closed (for analytics)
                     logger.info(f"[AutoTrader] Position {position_id} closed and archived")
