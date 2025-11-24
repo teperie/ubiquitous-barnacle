@@ -319,6 +319,66 @@ class WebSocketAutomatedTrader:
 
         return take_profit, stop_loss
 
+    async def _get_verified_holding(self, ticker: str) -> float:
+        """
+        Get verified coin holding using 3-source hierarchy:
+        1. myAsset WebSocket (real-time)
+        2. REST API call to get_balance (fallback)
+        3. Error if all sources fail
+
+        Args:
+            ticker: Cryptocurrency ticker (e.g., KRW-BTC)
+
+        Returns:
+            Verified holding amount in coins, or 0.0 if verification fails
+        """
+        # Source 1: Try myAsset WebSocket (fastest, real-time)
+        try:
+            holding_from_myasset = self.account.get_coin_amount(ticker)
+            if holding_from_myasset > 0:
+                logger.info(
+                    f"[VERIFY_HOLDING] {ticker}: myAsset returned {holding_from_myasset:.6f} coins (Source: WebSocket)"
+                )
+                return holding_from_myasset
+        except Exception as e:
+            logger.warning(f"[VERIFY_HOLDING] {ticker}: myAsset lookup failed: {str(e)}")
+
+        # Source 2: Try REST API get_balance (fallback)
+        try:
+            # Extract currency from ticker (e.g., "BTC" from "KRW-BTC")
+            currency = ticker.split("-")[-1] if "-" in ticker else ticker
+            holding_from_rest = self.api_client.get_amount(currency)
+            if holding_from_rest > 0:
+                logger.info(
+                    f"[VERIFY_HOLDING] {ticker}: REST API returned {holding_from_rest:.6f} coins (Source: get_amount)"
+                )
+                return holding_from_rest
+        except Exception as e:
+            logger.error(f"[VERIFY_HOLDING] {ticker}: REST API get_amount failed: {str(e)}")
+
+        # Try alternative REST API method: get_balances
+        try:
+            balances = self.api_client.get_balances()
+            if balances:
+                currency = ticker.split("-")[-1] if "-" in ticker else ticker
+                for balance in balances:
+                    if balance.get("currency") == currency:
+                        holding_from_balances = float(balance.get("balance", 0.0))
+                        if holding_from_balances > 0:
+                            logger.info(
+                                f"[VERIFY_HOLDING] {ticker}: get_balances returned {holding_from_balances:.6f} coins (Source: get_balances)"
+                            )
+                            return holding_from_balances
+        except Exception as e:
+            logger.error(f"[VERIFY_HOLDING] {ticker}: REST API get_balances failed: {str(e)}")
+
+        # Source 3: All sources failed
+        logger.error(
+            f"[VERIFY_HOLDING] {ticker}: Could not verify holding from any source "
+            f"(myAsset=0 or missing, get_amount failed, get_balances failed)"
+        )
+        return 0.0
+
     async def enter_position(
         self,
         ticker: str,
@@ -478,29 +538,34 @@ class WebSocketAutomatedTrader:
                                 f"Using calculated volume {volume:.6f}"
                             )
 
-                        # Note: Account balance will be updated via myAsset WebSocket in real-time
-                        # No need for REST API polling after buy order
-
-                        # Get actual coin holding from myAsset WebSocket (real-time source of truth)
-                        # This replaces the calculated volume with verified actual holdings
+                        # Verify actual coin holding using 3-source hierarchy:
+                        # 1. myAsset WebSocket (real-time)
+                        # 2. REST API get_balance (fallback)
+                        # 3. Error if all sources fail
                         try:
-                            actual_holding = self.account.get_coin_amount(ticker)
+                            verified_holding = await self._get_verified_holding(ticker)
 
-                            if actual_holding > 0:
-                                logger.info(
-                                    f"[HOLDING_UPDATE] {ticker}: myAsset={actual_holding:.6f} | "
-                                    f"Calculated was {position.volume:.6f}"
-                                )
-                                # Replace calculated volume with actual holding from myAsset
-                                position.volume = actual_holding
-                            else:
+                            if verified_holding > 0:
                                 logger.warning(
-                                    f"[HOLDING_UPDATE] {ticker} - Buy order succeeded but myAsset shows 0 coins yet! "
-                                    f"Calculated: {position.volume:.6f} | myAsset: {actual_holding:.6f} | "
-                                    f"(myAsset may have initial delay)"
+                                    f"[HOLDING_VERIFIED] {ticker}: Verified holding={verified_holding:.6f} coins | "
+                                    f"Calculated was {position.volume:.6f} | "
+                                    f"Difference: {verified_holding - position.volume:+.6f}"
                                 )
+                                # Replace calculated volume with verified actual holding
+                                position.volume = verified_holding
+                            else:
+                                # All verification sources failed
+                                logger.error(
+                                    f"[HOLDING_VERIFICATION_FAILED] {ticker}: Could not verify holding from any source! "
+                                    f"Will use calculated volume {position.volume:.6f} (risky - may cause sell failures)"
+                                )
+                                # Continue with calculated volume as last resort, but log warning
                         except Exception as e:
-                            logger.warning(f"[HOLDING_UPDATE] Could not get actual holding for {ticker}: {str(e)}")
+                            logger.error(
+                                f"[HOLDING_VERIFICATION_ERROR] {ticker}: Exception during holding verification: {str(e)} | "
+                                f"Will use calculated volume {position.volume:.6f} (risky)",
+                                exc_info=True
+                            )
 
                         position.status = TradeStatus.ENTERED
                         self.positions[position_id] = position
@@ -570,124 +635,119 @@ class WebSocketAutomatedTrader:
         Returns:
             True if successful
         """
+        # First, acquire lock briefly to get position data
         async with self.lock:
             if position_id not in self.positions:
                 logger.warning(f"[AutoTrader] Position {position_id} not found")
                 return False
 
             position = self.positions[position_id]
+            ticker = position.ticker
+            volume_to_sell = position.volume
+            entry_price = position.entry_price
+            current_price = position.current_price
 
-            # ========== EXIT ATTEMPT START ==========
-            attempt_num = retry_count + 1
-            logger.warning(f"[EXIT_ATTEMPT] START (Attempt {attempt_num}/{max_retries + 1}) - Position: {position_id} | Ticker: {position.ticker} | Reason: {exit_reason}")
+        # ========== EXIT ATTEMPT START ==========
+        attempt_num = retry_count + 1
+        logger.warning(f"[EXIT_ATTEMPT] START (Attempt {attempt_num}/{max_retries + 1}) - Position: {position_id} | Ticker: {ticker} | Reason: {exit_reason}")
 
-            try:
-                # Sell order (real or simulation mode)
-                if self.config["mode"] == "real":
-                    # Check actual holdings before selling - use myAsset WebSocket (real-time)
-                    actual_holding = self.account.get_coin_amount(position.ticker)
+        try:
+            order_result = None
+            actual_holding = None
 
+            # Sell order (real or simulation mode) - OUTSIDE of lock to avoid blocking
+            if self.config["mode"] == "real":
+                # CRITICAL: Verify actual holding before selling using 3-source hierarchy
+                # This ensures we sell exactly what we own (not what we think we own)
+                verified_holding = await self._get_verified_holding(ticker)
+
+                if verified_holding > 0:
+                    sell_volume = verified_holding
                     logger.warning(
-                        f"[SELL_CHECK] {position.ticker}: myAsset={actual_holding:.6f} | Position Vol={position.volume:.6f}"
+                        f"[SELL_CHECK] {ticker}: Position volume={volume_to_sell:.6f} | "
+                        f"Verified actual holding={verified_holding:.6f} | "
+                        f"Using verified amount={sell_volume:.6f}"
                     )
-
-                    if actual_holding <= 0:
-                        logger.error(
-                            f"[SELL] ABORT - No coins to sell for {position.ticker} | "
-                            f"Position Volume: {position.volume:.6f} | Actual: {actual_holding:.6f}"
+                    if abs(verified_holding - volume_to_sell) > 0.0001:  # More than 0.0001 coin difference
+                        logger.warning(
+                            f"[VOLUME_MISMATCH] {ticker}: Position recorded {volume_to_sell:.6f} but "
+                            f"actual holding is {verified_holding:.6f} | Difference: {verified_holding - volume_to_sell:+.6f} coins"
                         )
-
-                        # Retry logic: wait and check again (myAsset delay issue)
-                        if retry_count < max_retries:
-                            wait_time = 0.5 * (retry_count + 1)  # 0.5s, 1s, 1.5s
-                            logger.warning(
-                                f"[EXIT_RETRY] Waiting {wait_time}s before retry #{attempt_num + 1}... "
-                                f"(myAsset may have delayed update)"
-                            )
-                            await asyncio.sleep(wait_time)
-                            # Release lock and retry
-                            return await self.exit_position(
-                                position_id=position_id,
-                                exit_reason=exit_reason,
-                                exit_price=exit_price,
-                                retry_count=retry_count + 1,
-                                max_retries=max_retries
-                            )
-                        else:
-                            # Final failure after all retries
-                            logger.critical(
-                                f"[SELL] CRITICAL_FAILURE - {position.ticker}: "
-                                f"Cannot sell after {max_retries + 1} attempts | "
-                                f"Position Volume: {position.volume:.6f} | Actual Holding: {actual_holding:.6f}"
-                            )
-                            # Mark position as failed to sell
-                            position.exit_time = datetime.now()
-                            position.exit_reason = "SELL_FAILED_FINAL"
-                            position.status = TradeStatus.MANUAL_EXIT
-                            logger.critical(f"[EXIT_ATTEMPT] CRITICAL - {position.ticker}: Sell failure after {max_retries + 1} attempts - STOPPING PROGRAM")
-                            raise RuntimeError(f"CRITICAL: Cannot sell {position.ticker} - Position data mismatch with myAsset")
-
-                    # Use actual holding amount from myAsset WebSocket (real-time)
-                    sell_volume = actual_holding
-
-                    logger.warning(
-                        f"[SELL_ORDER] PLACING - Ticker={position.ticker} | Volume={sell_volume:.6f} | Price={position.current_price:.0f}"
-                    )
-                    order_result = self.api_client.sell_market_order(position.ticker, sell_volume)
-
-                    if order_result:
-                        logger.warning(f"[SELL_ORDER] SUCCESS - {position.ticker} {sell_volume:.6f} @ {position.current_price:.0f}")
-                    else:
-                        logger.error(
-                            f"[SELL_ORDER] API_FAILED - {position.ticker}: API returned None | "
-                            f"Requested volume: {sell_volume:.6f} | Position Volume: {position.volume:.6f} | Actual Holding: {actual_holding:.6f}"
-                        )
-
-                        # Retry logic for API failure
-                        if retry_count < max_retries:
-                            wait_time = 1 * (retry_count + 1)  # 1s, 2s, 3s
-                            logger.warning(
-                                f"[EXIT_RETRY] API call failed. Waiting {wait_time}s before retry #{attempt_num + 1}..."
-                            )
-                            await asyncio.sleep(wait_time)
-                            # Release lock and retry
-                            return await self.exit_position(
-                                position_id=position_id,
-                                exit_reason=exit_reason,
-                                exit_price=exit_price,
-                                retry_count=retry_count + 1,
-                                max_retries=max_retries
-                            )
-                        else:
-                            logger.critical(
-                                f"[SELL_ORDER] CRITICAL_FAILURE - {position.ticker}: "
-                                f"API call failed after {max_retries + 1} attempts"
-                            )
-                            raise RuntimeError(f"CRITICAL: Sell API failed for {position.ticker} after {max_retries + 1} attempts")
                 else:
-                    logger.warning(f"[SELL_ORDER] SIMULATION - Mock sell order")
-                    # Create mock order for simulation
-                    order_result = {
-                        "uuid": f"sim-sell-{position_id}",
-                        "side": "ask",
-                        "state": "done",
-                        "trades": [{"amount": position.volume, "price": position.current_price or position.entry_price}]
-                    }
-                    logger.warning(f"[SELL_ORDER] SIMULATION - {position.ticker} {position.volume:.6f} @ {position.current_price:.0f}")
+                    # Verification failed - fallback to position.volume as last resort
+                    sell_volume = volume_to_sell
+                    logger.error(
+                        f"[SELL_VERIFY_FAILED] {ticker}: Could not verify actual holding! "
+                        f"All sources (myAsset, REST API) failed or returned 0 | "
+                        f"Attempting sell with position volume={sell_volume:.6f} (HIGH RISK)"
+                    )
 
-                if order_result and order_result.get("uuid"):
+                logger.warning(
+                    f"[SELL_ORDER] PLACING - Ticker={ticker} | Volume={sell_volume:.6f} | Price={current_price:.0f}"
+                )
+                # API call happens outside of lock
+                order_result = self.api_client.sell_market_order(ticker, sell_volume)
+
+                if order_result:
+                    logger.warning(f"[SELL_ORDER] SUCCESS - {ticker} {sell_volume:.6f} @ {current_price:.0f}")
+                else:
+                    logger.error(
+                        f"[SELL_ORDER] API_FAILED - {ticker}: API returned None | "
+                        f"Requested volume: {sell_volume:.6f} | Position Volume: {volume_to_sell:.6f} | Actual Holding: {actual_holding:.6f}"
+                    )
+
+                    # Retry logic for API failure
+                    if retry_count < max_retries:
+                        wait_time = 1 * (retry_count + 1)  # 1s, 2s, 3s
+                        logger.warning(
+                            f"[EXIT_RETRY] API call failed. Waiting {wait_time}s before retry #{attempt_num + 1}..."
+                        )
+                        await asyncio.sleep(wait_time)
+                        # Retry (lock will be reacquired)
+                        return await self.exit_position(
+                            position_id=position_id,
+                            exit_reason=exit_reason,
+                            exit_price=exit_price,
+                            retry_count=retry_count + 1,
+                            max_retries=max_retries
+                        )
+                    else:
+                        logger.critical(
+                            f"[SELL_ORDER] CRITICAL_FAILURE - {ticker}: "
+                            f"API call failed after {max_retries + 1} attempts"
+                        )
+                        raise RuntimeError(f"CRITICAL: Sell API failed for {ticker} after {max_retries + 1} attempts")
+            else:
+                logger.warning(f"[SELL_ORDER] SIMULATION - Mock sell order")
+                # Create mock order for simulation
+                order_result = {
+                    "uuid": f"sim-sell-{position_id}",
+                    "side": "ask",
+                    "state": "done",
+                    "trades": [{"amount": volume_to_sell, "price": current_price or entry_price}]
+                }
+                logger.warning(f"[SELL_ORDER] SIMULATION - {ticker} {volume_to_sell:.6f} @ {current_price:.0f}")
+
+            # Handle success case - reacquire lock to update position state
+            if order_result and order_result.get("uuid"):
+                async with self.lock:
+                    if position_id not in self.positions:
+                        logger.warning(f"[EXIT_COMPLETE] Position {position_id} no longer exists - skipping final update")
+                        return True
+
+                    position = self.positions[position_id]
                     position.exit_time = datetime.now()
                     position.exit_reason = exit_reason
                     # Use provided exit_price, fallback to current price, then entry price
-                    position.exit_price = exit_price or position.current_price or position.entry_price
+                    position.exit_price = exit_price or current_price or entry_price
 
                     # Validate exit price
                     if not position.exit_price or position.exit_price <= 0:
                         logger.error(
-                            f"[AutoTrader] Exit price invalid for {position.ticker}: {position.exit_price} | "
-                            f"Using entry price {position.entry_price} as fallback"
+                            f"[AutoTrader] Exit price invalid for {ticker}: {position.exit_price} | "
+                            f"Using entry price {entry_price} as fallback"
                         )
-                        position.exit_price = position.entry_price
+                        position.exit_price = entry_price
 
                     # Map exit reason to status
                     if "TP" in exit_reason:
@@ -700,66 +760,43 @@ class WebSocketAutomatedTrader:
                         position.status = TradeStatus.MANUAL_EXIT
 
                     # Calculate final P&L
-                    position.profit_krw = (position.exit_price - position.entry_price) * position.volume
-                    position.profit_pct = ((position.exit_price - position.entry_price) / position.entry_price) * 100
+                    position.profit_krw = (position.exit_price - entry_price) * volume_to_sell
+                    position.profit_pct = ((position.exit_price - entry_price) / entry_price) * 100
 
                     logger.warning(
-                        f"[EXIT_COMPLETE] SUCCESS - {position.ticker} ({exit_reason}): "
-                        f"Entry={position.entry_price:.0f}, Exit={position.exit_price:.0f}, "
+                        f"[EXIT_COMPLETE] SUCCESS - {ticker} ({exit_reason}): "
+                        f"Entry={entry_price:.0f}, Exit={position.exit_price:.0f}, "
                         f"P&L={position.profit_pct:+.2f}%"
                     )
 
-                    # Note: Account balance will be updated via myAsset WebSocket in real-time
-                    # No need for REST API polling after sell order
-
                     # Remove from active positions (closed position)
-                    ticker = position.ticker
                     if ticker in self.ticker_positions:
                         self.ticker_positions[ticker] = [
                             pid for pid in self.ticker_positions[ticker] if pid != position_id
                         ]
                         logger.debug(f"[AutoTrader] Removed {position_id} from ticker positions. Remaining: {len(self.ticker_positions[ticker])}")
 
+                    # Decrement session entry count to allow new entries for this ticker
+                    if ticker in self.session_entry_count and self.session_entry_count[ticker] > 0:
+                        self.session_entry_count[ticker] -= 1
+                        logger.info(
+                            f"[AutoTrader] Decremented entry count for {ticker}: "
+                            f"{self.session_entry_count[ticker] + 1} → {self.session_entry_count[ticker]} "
+                            f"(now can enter if < max_entries)"
+                        )
+
                     # Keep in self.positions but mark as closed (for analytics)
                     logger.info(f"[AutoTrader] Position {position_id} closed and archived")
 
-                    return True
-                else:
-                    logger.error(f"[EXIT_ATTEMPT] FAILED - No UUID in order result: {order_result}")
+                return True
+            else:
+                logger.error(f"[EXIT_ATTEMPT] FAILED - No UUID in order result: {order_result}")
 
-                    # Retry logic for missing UUID
-                    if retry_count < max_retries:
-                        wait_time = 0.5 * (retry_count + 1)
-                        logger.warning(
-                            f"[EXIT_RETRY] No UUID in response. Waiting {wait_time}s before retry #{attempt_num + 1}..."
-                        )
-                        await asyncio.sleep(wait_time)
-                        return await self.exit_position(
-                            position_id=position_id,
-                            exit_reason=exit_reason,
-                            exit_price=exit_price,
-                            retry_count=retry_count + 1,
-                            max_retries=max_retries
-                        )
-                    else:
-                        logger.critical(
-                            f"[EXIT_ATTEMPT] CRITICAL_FAILURE - {position_id}: "
-                            f"No UUID in order response after {max_retries + 1} attempts"
-                        )
-                        raise RuntimeError(f"CRITICAL: Sell order missing UUID for {position_id} after {max_retries + 1} attempts")
-
-            except RuntimeError as e:
-                # Re-raise RuntimeError to propagate critical failures
-                logger.critical(f"[EXIT_ATTEMPT] CRITICAL_ERROR - {str(e)}")
-                raise
-            except Exception as e:
-                logger.error(f"[EXIT_ATTEMPT] ERROR - {str(e)}", exc_info=True)
-
-                # Retry on unexpected errors
+                # Retry logic for missing UUID
                 if retry_count < max_retries:
-                    wait_time = 1 * (retry_count + 1)
+                    wait_time = 0.5 * (retry_count + 1)
                     logger.warning(
-                        f"[EXIT_RETRY] Unexpected error. Waiting {wait_time}s before retry #{attempt_num + 1}..."
+                        f"[EXIT_RETRY] No UUID in response. Waiting {wait_time}s before retry #{attempt_num + 1}..."
                     )
                     await asyncio.sleep(wait_time)
                     return await self.exit_position(
@@ -770,8 +807,36 @@ class WebSocketAutomatedTrader:
                         max_retries=max_retries
                     )
                 else:
-                    logger.critical(f"[EXIT_ATTEMPT] CRITICAL_ERROR after {max_retries + 1} attempts: {str(e)}")
-                    raise RuntimeError(f"CRITICAL: Exit failed after {max_retries + 1} attempts: {str(e)}")
+                    logger.critical(
+                        f"[EXIT_ATTEMPT] CRITICAL_FAILURE - {position_id}: "
+                        f"No UUID in order response after {max_retries + 1} attempts"
+                    )
+                    raise RuntimeError(f"CRITICAL: Sell order missing UUID for {position_id} after {max_retries + 1} attempts")
+
+        except RuntimeError as e:
+            # For CRITICAL errors, don't log again - just re-raise once
+            if "CRITICAL" in str(e):
+                raise
+            # For other runtime errors, log and retry
+            logger.error(f"[EXIT_ATTEMPT] ERROR - {str(e)}", exc_info=True)
+
+            # Retry on unexpected errors
+            if retry_count < max_retries:
+                wait_time = 1 * (retry_count + 1)
+                logger.warning(
+                    f"[EXIT_RETRY] Unexpected error. Waiting {wait_time}s before retry #{attempt_num + 1}..."
+                )
+                await asyncio.sleep(wait_time)
+                return await self.exit_position(
+                    position_id=position_id,
+                    exit_reason=exit_reason,
+                    exit_price=exit_price,
+                    retry_count=retry_count + 1,
+                    max_retries=max_retries
+                )
+            else:
+                logger.critical(f"[EXIT_ATTEMPT] CRITICAL_ERROR after {max_retries + 1} attempts: {str(e)}")
+                raise RuntimeError(f"CRITICAL: Exit failed after {max_retries + 1} attempts: {str(e)}")
 
     async def monitor_positions(self) -> None:
         """Monitor open positions and trigger exits"""

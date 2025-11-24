@@ -79,6 +79,8 @@ class ExitController:
     async def _monitoring_loop(self) -> None:
         """Main monitoring loop - runs continuously"""
         loop_count = 0
+        critical_error_pending = None
+
         while self.is_monitoring:
             try:
                 current_time = datetime.now()
@@ -94,7 +96,11 @@ class ExitController:
 
                 for position_id in active_positions:
                     position = self.trader.positions.get(position_id)
-                    if not position or not position.is_active:
+                    if not position:
+                        logger.warning(f"[MONITOR_ERROR] Position {position_id} not found in trader.positions")
+                        continue
+                    if not position.is_active:
+                        logger.debug(f"[MONITOR_SKIP] Position {position_id} ({position.ticker}) is not active (status={position.status})")
                         continue
 
                     # Get latest price
@@ -118,10 +124,23 @@ class ExitController:
 
                         if exit_signal != ExitSignal.MANUAL:
                             logger.warning(f"[SIGNAL_DETECTED] {position_id} ({ticker}): {exit_signal.value} - Executing exit")
-                            result = await self._execute_exit(position, exit_signal)
-                            logger.warning(f"[SIGNAL_RESULT] {position_id}: Exit {'SUCCESS' if result else 'FAILED'}")
+                            try:
+                                result = await self._execute_exit(position, exit_signal)
+                                logger.warning(f"[SIGNAL_RESULT] {position_id}: Exit {'SUCCESS' if result else 'FAILED'}")
+                            except RuntimeError as e:
+                                # Capture CRITICAL errors but don't let them block the monitoring loop
+                                if "CRITICAL" in str(e):
+                                    logger.critical(f"[SIGNAL_RESULT] {position_id}: CRITICAL ERROR - {str(e)}")
+                                    critical_error_pending = e
+                                    # Continue monitoring other positions before halting
+                                else:
+                                    raise
                     else:
                         logger.warning(f"[MONITOR_ERROR] No price data for {ticker}")
+
+                # If a critical error occurred, raise it after monitoring all positions
+                if critical_error_pending:
+                    raise critical_error_pending
 
                 # Monitoring interval: 100ms (10x per second)
                 await asyncio.sleep(0.1)
@@ -129,6 +148,14 @@ class ExitController:
             except asyncio.CancelledError:
                 logger.info("[ExitController] Monitoring loop cancelled")
                 break
+            except RuntimeError as e:
+                # Re-raise critical errors to trigger system shutdown
+                if "CRITICAL" in str(e):
+                    logger.critical(f"[ExitController] Propagating CRITICAL error to trigger shutdown: {str(e)}")
+                    raise
+                else:
+                    logger.error(f"[ExitController] Runtime error: {str(e)}", exc_info=True)
+                    await asyncio.sleep(1)
             except Exception as e:
                 logger.error(f"[ExitController] Monitoring error: {str(e)}", exc_info=True)
                 await asyncio.sleep(1)
