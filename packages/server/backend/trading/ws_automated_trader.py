@@ -648,7 +648,6 @@ class WebSocketAutomatedTrader:
 
         try:
             order_result = None
-            actual_holding = None
 
             # Sell order (real or simulation mode) - OUTSIDE of lock to avoid blocking
             if self.config["mode"] == "real":
@@ -688,7 +687,7 @@ class WebSocketAutomatedTrader:
                 else:
                     logger.error(
                         f"[SELL_ORDER] API_FAILED - {ticker}: API returned None | "
-                        f"Requested volume: {sell_volume:.6f} | Position Volume: {volume_to_sell:.6f} | Actual Holding: {actual_holding:.6f}"
+                        f"Requested volume: {sell_volume:.6f} | Position Volume: {volume_to_sell:.6f} | Actual Holding: {current_holding:.6f}"
                     )
 
                     # Retry logic for API failure
