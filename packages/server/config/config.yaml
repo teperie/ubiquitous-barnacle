@@ -32,15 +32,15 @@ trading:
 
   # Position sizing
   position_size_pct: 0.10  # 30-40% of available balance (35% default)
-  min_order_amount: 5000         # Minimum KRW per order (Upbit requirement)
+  min_order_amount: 6000         # Minimum KRW per order (Upbit requirement)
 
   # Entry/Exit prices
   take_profit_pct: [0.005, 0.015]  # 0.5% - 1.5% TP range
   stop_loss_pct: [-0.007, -0.003]  # -0.7% to -0.3% SL range
 
   # Position management
-  min_hold_time_seconds: 1     # Minimum hold time
-  max_hold_time_seconds: 5     # Maximum hold time (close if not exited)
+  min_hold_time_seconds: 5     # Minimum hold time
+  max_hold_time_seconds: 60     # Maximum hold time (close if not exited)
   max_entries_per_coin: 2       # Maximum concurrent positions per ticker
 
   # Trading hours window (24-hour format)
@@ -136,7 +136,7 @@ patterns:
   # Pattern A: Volume spike with BID strength (most common - 10-50/day)
   # === RELAXED TEST SETTINGS (for capturing more signals) ===
   pattern_a:
-    volume_threshold: 1.2        # 1.2x baseline volume (relaxed from 1.5)
+    volume_threshold: 1.5        # 1.2x baseline volume (relaxed from 1.5)
     fill_ratio: 0.45             # 45% BID execution strength (relaxed from 0.55)
     price_surge: 0.0012           # 0.1% price movement threshold (relaxed from 0.2%)
     cooldown_seconds: 5         # 10 seconds cooldown (relaxed from 15)

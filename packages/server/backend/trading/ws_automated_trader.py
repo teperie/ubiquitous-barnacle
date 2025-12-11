@@ -218,6 +218,7 @@ class WebSocketAutomatedTrader:
         self.config = {
             "mode": trading_config.get("mode", "simulation"),  # simulation or real
             "position_size_pct": trading_config.get("position_size_pct", 0.35),
+            "min_order_amount": trading_config.get("min_order_amount", 5000),  # Minimum KRW per order
             "take_profit_pct": tuple(ensure_list(trading_config.get("take_profit_pct"), [0.005, 0.015])),
             "stop_loss_pct": tuple(ensure_list(trading_config.get("stop_loss_pct"), [-0.007, -0.003])),
             "min_hold_time_seconds": trading_config.get("min_hold_time_seconds", 10),
@@ -227,7 +228,14 @@ class WebSocketAutomatedTrader:
             "trading_window_end": trading_config.get("trading_window_end", 17),
         }
 
-        logger.debug(f"[AutoTrader] Config loaded: take_profit_pct={self.config['take_profit_pct']}, stop_loss_pct={self.config['stop_loss_pct']}")
+        logger.info(
+            f"[AutoTrader] Config loaded: mode={self.config['mode']}, "
+            f"position_size_pct={self.config['position_size_pct']*100:.0f}%, "
+            f"min_order_amount={self.config['min_order_amount']:,.0f} KRW, "
+            f"take_profit_pct={self.config['take_profit_pct']}, "
+            f"stop_loss_pct={self.config['stop_loss_pct']}, "
+            f"max_entries_per_coin={self.config['max_entries_per_coin']}"
+        )
 
         # Monitoring
         self.is_running = False
@@ -290,11 +298,13 @@ class WebSocketAutomatedTrader:
         min_order_amount = self.config.get("min_order_amount", 5000)
         calculated_size = self.account.available_balance * self.config["position_size_pct"]
 
-        # Apply minimum order amount as lower bound
+        # Apply minimum order amount as lower bound, but cap at available balance
+        # Priority: min_order_amount <= position_size <= available_balance
         position_size = max(calculated_size, min_order_amount) if calculated_size > 0 else 0
+        position_size = min(position_size, self.account.available_balance)
 
         logger.info(
-            f"[POSITION_SIZE] Calculated: {calculated_size:,.0f} KRW → {position_size:,.0f} KRW "
+            f"[POSITION_SIZE] Calculated: {calculated_size:,.0f} KRW → Final: {position_size:,.0f} KRW "
             f"(Balance: {self.account.available_balance:,.0f} KRW × {self.config['position_size_pct']*100:.0f}%, Min: {min_order_amount:,.0f} KRW)"
         )
         return position_size
@@ -407,21 +417,37 @@ class WebSocketAutomatedTrader:
 
                 # Load minimum order amount from config
                 min_order_krw = self.config.get("min_order_amount", 5000)
+                logger.info(
+                    f"[MIN_ORDER_CONFIG] {ticker}: Using min_order_amount={min_order_krw:,.0f} KRW from config"
+                )
 
                 # Check if available balance is insufficient to meet minimum order amount
-                if self.account.available_balance <= min_order_krw:
+                # Use < instead of <= to allow trading when balance exactly equals minimum
+                if self.account.available_balance < min_order_krw:
                     logger.warning(
-                        f"[AutoTrader] Insufficient balance for {ticker}: "
-                        f"{self.account.available_balance:,.0f} KRW <= {min_order_krw:,.0f} KRW minimum. "
-                        f"Cannot trade."
+                        f"[MIN_BALANCE_CHECK] {ticker}: Available balance {self.account.available_balance:,.0f} KRW "
+                        f"< minimum required {min_order_krw:,.0f} KRW. Cannot trade."
                     )
                     return None
+                else:
+                    logger.info(
+                        f"[MIN_BALANCE_OK] {ticker}: Available balance {self.account.available_balance:,.0f} KRW "
+                        f">= minimum required {min_order_krw:,.0f} KRW. Can proceed."
+                    )
 
                 position_size_krw = self.calculate_position_size()
 
                 # Validate position size (should be guaranteed by calculate_position_size, but check anyway)
                 if position_size_krw <= 0:
                     logger.warning("[AutoTrader] Invalid position size calculated")
+                    return None
+
+                # Validate that position size meets minimum order amount
+                if position_size_krw < min_order_krw:
+                    logger.warning(
+                        f"[MIN_ORDER_CHECK] {ticker}: Calculated position size {position_size_krw:,.0f} KRW "
+                        f"is below minimum {min_order_krw:,.0f} KRW. Cannot trade."
+                    )
                     return None
 
                 # Calculate expected volume accounting for Upbit trading fee (0.05%)

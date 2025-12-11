@@ -89,11 +89,6 @@ class ExitController:
                 # Check all active positions
                 active_positions = list(self.trader.positions.keys())
 
-                if active_positions:
-                    # Log every 10 loops (every 1 second) to avoid spam
-                    if loop_count % 10 == 0:
-                        logger.info(f"[MONITOR_LOOP] Checking {len(active_positions)} position(s)")
-
                 for position_id in active_positions:
                     position = self.trader.positions.get(position_id)
                     if not position:
@@ -110,14 +105,6 @@ class ExitController:
                     if latest_tick:
                         current_price = latest_tick[-1].trade_price
                         position.update_price(current_price, current_time)
-
-                        # Log position status every 10 loops (1 second)
-                        if loop_count % 10 == 0:
-                            logger.info(
-                                f"[POSITION_STATUS] {position_id} ({ticker}): "
-                                f"Hold={position.hold_seconds:.1f}s/Max={position.max_hold_time_seconds}s, "
-                                f"Price={current_price:.0f}, TP={position.take_profit_price:.0f}, SL={position.stop_loss_price:.0f}"
-                            )
 
                         # Check exit conditions
                         exit_signal = self._check_exit_conditions(position)
